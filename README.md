@@ -1,0 +1,174 @@
+# Audiobook Reader
+
+Upload a book, get a full audiobook back. Text is extracted locally, read by
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) on your own computer,
+and returned as one continuous full-book MP3 plus a ZIP of chapter files. The
+manuscript is one continuous document; click any word to play from that point.
+Nothing is uploaded to a service and there is no API key or quota.
+
+The interface is built on the YZ Design System's **Programs · Desktop** tokens
+and components (copied into `public/assets/css`).
+
+## Requirements
+
+- Node 18+
+- Python 3.10–3.12
+- ffmpeg on `PATH` (encodes the final book and chapter files to MP3)
+
+Kokoro runs on CPU. The first synthesis downloads the 82M model (about 330 MB)
+and the chosen voice. English books also use a Wav2Vec2 forced aligner (about
+360 MB) to place every word precisely; both models are cached after first use.
+The optional Piper voices are small ONNX models run through `onnxruntime`;
+only downloaded voices appear in the app. On Windows, install
+`onnxruntime-directml` to let Piper use an AMD/Intel/NVIDIA GPU automatically,
+with a CPU fallback:
+
+```powershell
+.\.venv\Scripts\pip install onnxruntime-directml
+```
+
+## Setup
+
+### Windows installer
+
+Download `OpenAudioBooks-<version>-setup.exe` from the
+[releases page](https://github.com/YZhao196/OpenAudioBooks/releases) and run
+it. The installer copies the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`,
+then downloads the Node packages, the Python speech packages (~1 GB) and the
+Piper voices. Node.js 18+, Python 3.10–3.12 and ffmpeg must already be on
+`PATH`; setup stops with a list of anything missing.
+
+It creates Start-menu and optional desktop shortcuts that run `start.cmd`.
+Re-running a newer installer upgrades the app in place and keeps your books in
+the `data` folder. Uninstalling leaves that folder alone.
+
+To build the installer yourself, run `powershell -ExecutionPolicy Bypass -File installer\build.ps1`
+with [Inno Setup](https://jrsoftware.org/isdl.php) on `PATH`; the result is
+written to `dist\`.
+
+### From source
+
+```powershell
+npm install
+python -m venv .venv
+.\.venv\Scripts\python -m pip install --upgrade pip
+.\.venv\Scripts\pip install "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts
+.\.venv\Scripts\python -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir data/piper
+npm start
+```
+
+`install.ps1` performs the same dependency steps in one go, which is useful
+after pulling a new version.
+
+Open <http://127.0.0.1:4173>. The app starts `tts_service.py` with the project
+venv automatically. The engine panel shows **Loading model** while it warms up,
+then **Ready**.
+
+The `espeakng-loader` package installed with Kokoro bundles espeak-ng. The
+`mobi` package is only needed for Kindle formats. DRM-protected Kindle files
+cannot be read — use a DRM-free copy.
+
+Upload `samples/the-lantern-at-low-tide.txt` to try the flow.
+
+## What it does
+
+- **Books:** EPUB, AZW3/AZW/MOBI/PRC/PDB (Kindle, DRM-free only), PDF, DOCX,
+  ODT, RTF, HTML/XHTML, FB2, TXT and Markdown. Files up to 120 MB and books up
+  to 20M characters, so a full study Bible fits.
+- **Content detection:** a local layout/content pass removes repeated PDF
+  running headers, footers and page numbers, and flags front/back matter
+  (copyright, contents, index, colophon, imprint). Flagged chapters are shown
+  but left unselected by default; select them yourself if you want them read.
+- **Smart PDF chapters:** when a PDF has an embedded outline/bookmarks, the
+  book is split exactly at those entries and titled by the outline path, such
+  as `Part One · Chapter 1` starting on page 51. PDFs without an outline fall
+  back to detected headings; Bible PDFs are recognised from running headers
+  and reference text.
+- **Page previews:** click any PDF chapter row to expand the source pages as
+  images, rendered locally with PDF.js. Click a page thumbnail to open it
+  enlarged, then use the left/right arrows or arrow keys to move through the
+  PDF. Rendered pages are cached and the next/previous pages are preloaded, so
+  paging does not flash. Close with the button, the backdrop or Escape.
+- **Voices:** a **Model** picker at generation chooses between three groups,
+  each labelled with what it is good for: **Kokoro-82M** (best expression,
+  about three times slower), **Piper High** (fast and clear) and **Piper
+  Medium** (fastest, flattest). The language and voice lists then narrow to
+  that model. Kokoro offers all 54 voices with quality grades; the fast groups
+  use Piper ONNX voices, which run roughly ten times faster on CPU and use
+  DirectML automatically when available. Cori (British) and Ryan (American)
+  are the 22 kHz **High** models; Northern, Alba, Alan and Lessac are the
+  smaller medium models. Keep speeds near 1.0–1.2× for the most natural
+  pacing. **Preview** speaks a short sample in the selected voice; samples are
+  preloaded, and the last model and voice are restored on the next visit.
+- **Settings suite:** engine status/restart/logs, processing chunk size and
+  alignment, job retention, reading theme/font/width/auto-scroll/resume,
+  storage usage and cleanup, and build/about details. The Library also has
+  search and sorting.
+- **Multiple jobs:** start another book while one is processing. Jobs are
+  accepted immediately and queue through the engine; the Library shows every
+  processing book with its current chapter/part and a live progress count.
+- **Manuscript:** one continuous document containing only the chapters
+  selected in the chapter list. For very large books the first ~200k
+  characters render immediately and a **Load more** button appends the rest.
+  After generation, click any word to play from that point; the highlight
+  follows every word while audio plays. The text uses the full width of its
+  panel.
+- **Word timing:** Kokoro's predicted durations give a word-level base, then an
+  English forced-aligner aligns the actual waveform. Jumps are whole-word only;
+  letter selection is disabled while words are jumpable, and seeks wait for the
+  audio metadata so the first click after opening a job lands correctly.
+- **Time specifications:** the estimate shows the expected reading time and a
+  CPU processing estimate. While generating, the job shows processing elapsed,
+  ETA and total reading time; finished jobs show the actual processing time
+  alongside the audiobook length.
+- **Output:** `audiobook.mp3` is encoded once from the continuous PCM stream
+  (24 kHz mono, 96 kbps) so chapter boundaries carry no per-file encoder
+  offsets. `audiobook.zip` contains per-chapter MP3s and a `chapters.txt`
+  manifest.
+- **Storage:** generated files and job records live in `data/jobs/<id>/`. Book
+  text and word timelines are stored with each job, so the library still works
+  after the source file is gone. Uploaded PDFs stay in `data/books/` for page
+  previews while the upload is open, and voice samples are cached in
+  `data/previews/`.
+
+## Engine
+
+`tts_service.py` is a persistent HTTP service. It loads one `KPipeline` per
+language lazily, splits at paragraph boundaries, synthesizes at 24 kHz, writes
+a WAV per request, and returns Kokoro word timestamps. For English (`lang_code`
+`a`/`b`) it also force-aligns the audio with `WAV2VEC2_ASR_BASE_960H` and
+returns corrected word times. Other languages use Kokoro's predicted timings.
+
+Environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `KOKORO_URL` | `http://127.0.0.1:8765` | Engine address |
+| `KOKORO_PYTHON` | `.venv` Python, else `python` | Interpreter to launch |
+| `KOKORO_AUTOSTART` | `1` | `0` to manage the service yourself |
+| `TTS_CHUNK_CHARS` | `2000` | Characters per synthesis part |
+| `PORT` / `HOST` | `4173` / `127.0.0.1` | Local app |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary |
+
+Kokoro's Japanese and Mandarin voices need their G2P extras:
+`.\.venv\Scripts\pip install "misaki[ja]"` or `"misaki[zh]"`. Other languages
+use espeak fallbacks bundled with `misaki`.
+
+A 1,120-page PDF Bible has been tested end to end: 4.3M characters, 242
+page-group chapters, about 7 seconds to extract. The source's typesetting can
+leave a few syllable spaces or broken proper names in the text; the content
+pass and PDF layout reconstruction handle the bulk of it.
+
+## Updates
+
+On start, and every six hours, the app asks GitHub for the latest release of
+`YZhao196/OpenAudioBooks` (cached for an hour, no account needed). If the tag
+is newer than the installed version, a notice appears in the bottom-left
+corner with a link to the release; dismissing it remembers that version. Set
+`UPDATE_REPO` to point the check at a fork. Offline or rate-limited requests
+are ignored silently.
+
+## Licence
+
+Kokoro-82M and its voice packs are Apache-2.0. Respect the copyright of the
+books you convert.

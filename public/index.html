@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en-AU" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audiobook Reader</title>
+  <meta name="description" content="Upload a book and get an audiobook back — chapters, one continuous MP3 and a ZIP, read locally by Kokoro-82M.">
+  <meta name="theme-color" content="#0b0b0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0b0b'/%3E%3Ctext x='32' y='45' font-family='Inter,Arial,sans-serif' font-size='28' font-weight='800' fill='%23f1efe9' text-anchor='middle'%3EAR%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/ui.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip-link sr-only" href="#view-new">Skip to content</a>
+
+  <div class="app">
+    <div class="win" id="win">
+      <aside class="rail" aria-label="Workspace">
+        <div class="rail-head">
+          <span class="brand-mark">AR</span>
+          <span class="brand-name">Audiobook <i>/ Reader</i></span>
+          <button class="icon-btn" type="button" id="rail-toggle" aria-label="Collapse sidebar" aria-pressed="false">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h9M4 19h16"/><path d="m17 9-3 3 3 3"/></svg>
+          </button>
+        </div>
+        <div class="rail-nav">
+          <button class="rail-item" type="button" data-view="new" aria-current="page" aria-label="New audiobook" title="New audiobook">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 17v3h16v-3"/></svg>
+            <span>New audiobook</span>
+          </button>
+          <button class="rail-item" type="button" data-view="library" aria-label="Library" title="Library">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h11a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2z"/><path d="M4 17h14"/></svg>
+            <span>Library</span><span class="count" id="lib-count">0</span>
+          </button>
+        </div>
+        <div class="rail-label">Recent</div>
+        <div class="rail-nav" id="rail-recent"></div>
+        <div class="rail-foot">
+          <a class="rail-item rail-link" href="https://fmhy.net/" target="_blank" rel="noopener noreferrer" aria-label="Free Media Heck Yeah" title="Free Media Heck Yeah (opens in a new tab)">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7"/><path d="m21 3-9 9"/><path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+            <span>Free Media Heck Yeah</span>
+          </a>
+          <button class="rail-item" type="button" data-view="settings" aria-label="Settings" title="Settings">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.1.4.32.75.63 1.02.3.27.68.4 1.07.38H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Settings</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="main">
+        <div class="topbar">
+          <div class="crumbs"><span>Audiobook Reader</span><i>/</i><b id="crumb">New audiobook</b></div>
+          <div class="topbar-spacer"></div>
+          <button class="icon-btn" type="button" id="theme-toggle" aria-label="Switch to light theme" title="Theme">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+          </button>
+          <button class="icon-btn" type="button" id="help-btn" aria-label="About this app" title="About">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.3c-.7.4-1.1 1-1.1 1.7v.5"/><path d="M12 17v.01"/></svg>
+          </button>
+        </div>
+
+        <nav class="mnav" aria-label="Views">
+          <button type="button" data-view="new" aria-current="page">New</button>
+          <button type="button" data-view="library">Library</button>
+          <button type="button" data-view="settings">Engine</button>
+        </nav>
+
+        <div class="view" id="viewer">
+
+          <!-- ======================= NEW AUDIOBOOK ======================= -->
+          <section class="view-section" id="view-new" aria-labelledby="new-title">
+            <div class="view-head">
+              <div class="view-head-text">
+                <span class="view-kicker">Local text to speech · Kokoro-82M</span>
+                <!-- accepted formats: EPUB, AZW3/MOBI, PDF, DOCX, ODT, RTF, HTML, FB2, TXT, Markdown -->
+                <h1 class="view-title" id="new-title">New audiobook</h1>
+                <p class="view-lede">Upload a book. It is split into chapters, read by the voice you choose, and returned as chapter MP3s plus one continuous audiobook.</p>
+              </div>
+              <div class="view-actions">
+                <button class="btn ghost sm" type="button" id="new-reset" hidden>Start over</button>
+              </div>
+            </div>
+
+            <div class="notice" id="engine-notice" hidden>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4M12 17v.01"/></svg>
+              <span id="engine-notice-text"></span>
+            </div>
+
+            <div id="empty-area">
+              <div class="drop" id="drop" role="button" tabindex="0" aria-label="Upload a book: EPUB, PDF, DOCX, TXT or Markdown">
+                <svg class="ico drop-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 17v3h16v-3"/></svg>
+                <span class="drop-title">Drop a book here, or choose a file</span>
+                <span class="drop-sub">EPUB · AZW3 · MOBI · PDF · DOCX · ODT · RTF · TXT · Markdown · HTML — up to 120 MB</span>
+                <span class="btn ghost sm">Choose file</span>
+                <div class="drop-progress" id="upload-progress" hidden>
+                  <div class="bar"><i id="upload-bar"></i></div>
+                  <span class="hint" id="upload-label">Uploading…</span>
+                </div>
+                <span class="hint drop-error" id="upload-error" hidden></span>
+              </div>
+              <input id="file-input" type="file" accept=".epub,.azw3,.azw,.mobi,.prc,.pdb,.pdf,.docx,.odt,.rtf,.html,.htm,.xhtml,.fb2,.txt,.md,.markdown" hidden>
+              <div class="start-facts">
+                <div><span class="fact-label">Chapters</span><span class="fact-value">Detected automatically from EPUB spines, Kindle KF8 structure, DOCX/ODT headings and “Chapter” lines.</span></div>
+                <div><span class="fact-label">Output</span><span class="fact-value">One MP3 per chapter, one combined MP3 and a ZIP — encoded locally with ffmpeg.</span></div>
+                <div><span class="fact-label">Privacy</span><span class="fact-value">Kokoro-82M and all book parsing run on this computer. Text never leaves it.</span></div>
+              </div>
+            </div>
+
+            <div id="book-area" hidden>
+              <div class="panel book">
+                <div class="book-cover" id="book-cover">B</div>
+                <div class="book-main">
+                  <h2 class="book-title" id="book-title"></h2>
+                  <p class="book-meta" id="book-meta"></p>
+                  <div class="tag-row" id="book-tags"></div>
+                </div>
+                <div class="book-actions">
+                  <button class="btn ghost sm" type="button" id="preview-btn">Preview</button>
+                  <button class="btn quiet sm" type="button" id="replace-btn">Replace</button>
+                  <button class="btn quiet sm" type="button" id="remove-book">Remove</button>
+                </div>
+              </div>
+
+              <div class="work">
+                <div class="panel chapter-panel">
+                  <div class="panel-head">
+                    <div>
+                      <h3 class="panel-title">Chapters</h3>
+                      <span class="panel-sub" id="chapter-sub"></span>
+                    </div>
+                    <div class="panel-actions">
+                      <button class="btn quiet sm" type="button" id="select-all-btn">Select none</button>
+                    </div>
+                  </div>
+                  <div class="table-wrap chapter-wrap">
+                    <table class="table">
+                      <thead>
+                        <tr>
+                          <th class="cell-check"><input class="checkbox" type="checkbox" id="select-all" aria-label="Select all chapters" checked></th>
+                          <th>Chapter</th>
+                          <th class="num">Words</th>
+                          <th class="num">Reading</th>
+                          <th>State</th>
+                        </tr>
+                      </thead>
+                      <tbody id="chapter-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <aside class="panel side" aria-label="Voice and output">
+                  <div class="panel-head">
+                    <h3 class="panel-title">Voice &amp; output</h3>
+                  </div>
+                  <div class="field">
+                    <label class="label" for="voice-model">Model</label>
+                    <select class="select" id="voice-model"></select>
+                    <p class="hint model-hint" id="model-hint"></p>
+                  </div>
+                  <div class="field">
+                    <label class="label" for="voice-locale">Language</label>
+                    <select class="select" id="voice-locale"></select>
+                  </div>
+                  <div class="field">
+                    <label class="label" for="voice-name">Voice</label>
+                    <div class="voice-row">
+                      <select class="select" id="voice-name"></select>
+                      <button class="btn ghost sm" type="button" id="voice-preview" aria-label="Preview selected voice">Preview</button>
+                    </div>
+                  </div>
+                  <div class="field field-wide">
+                    <label class="label" for="speed">Speed</label>
+                    <select class="select" id="speed">
+                      <option value="0.8">0.8× · slower</option>
+                      <option value="0.9">0.9×</option>
+                      <option value="1" selected>1.0× · natural</option>
+                      <option value="1.1">1.1×</option>
+                      <option value="1.2">1.2×</option>
+                      <option value="1.3">1.3× · faster</option>
+                    </select>
+                  </div>
+
+                  <dl class="kv estimate" id="estimate"></dl>
+                  <div class="notice warn" id="engine-note" hidden>
+                    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4M12 17v.01"/></svg>
+                    <span id="engine-note-text"></span>
+                  </div>
+                  <button class="btn solid block" type="button" id="generate">Generate audiobook</button>
+                  <p class="hint" id="generate-hint">Synthesised locally by Kokoro-82M.</p>
+                </aside>
+              </div>
+            </div>
+
+            <div class="job-stage" id="job-stage">
+            <div class="panel job" id="job-panel" hidden>
+              <div class="panel-head">
+                <div class="job-statusline">
+                  <span class="status st-run" id="job-status"><i></i>Queued</span>
+                  <span class="panel-sub" id="job-count"></span>
+                </div>
+                <button class="btn ghost sm" type="button" id="cancel-btn">Cancel</button>
+              </div>
+              <div class="bar big"><i id="job-bar"></i></div>
+              <div class="job-meta"><span id="job-chapter"></span><span id="job-time"></span></div>
+              <p class="hint" id="job-message"></p>
+              <p class="error" id="job-error" hidden>
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4M12 17v.01"/></svg>
+                <span id="job-error-text"></span>
+              </p>
+              <div class="job-ready" id="job-ready" hidden>
+                <div class="job-ready-head">
+                  <span>Chapters</span>
+                  <span class="panel-sub" id="job-ready-count"></span>
+                </div>
+                <div class="rows result-list job-ready-list" id="job-ready-list"></div>
+              </div>
+            </div>
+
+            <div class="panel manuscript" id="manuscript-panel" hidden>
+              <div class="panel-head">
+                <div class="manuscript-head-text">
+                  <h3 class="panel-title">Manuscript</h3>
+                  <span class="panel-sub" id="manuscript-note">Generate the audiobook to jump to any word.</span>
+                </div>
+                <div class="panel-actions manuscript-actions">
+                  <button class="btn quiet sm" type="button" id="manuscript-more" hidden>Load more</button>
+                  <span class="manuscript-time" id="manuscript-time"></span>
+                </div>
+              </div>
+              <audio id="result-audio" controls preload="metadata" hidden></audio>
+              <div class="manuscript-body" id="manuscript-body"></div>
+            </div>
+            </div>
+
+            <div class="panel result" id="result-panel" hidden>
+              <div class="panel-head">
+                <div>
+                  <h3 class="panel-title">Audiobook ready</h3>
+                  <span class="panel-sub" id="result-sub"></span>
+                </div>
+                <div class="panel-actions">
+                  <a class="btn ghost sm" id="dl-zip" download>Chapter files</a>
+                  <a class="btn solid sm" id="dl-mp3" download>Download full book MP3</a>
+                </div>
+              </div>
+              <div class="rows result-list" id="result-chapters"></div>
+            </div>
+          </section>
+
+          <!-- ========================== LIBRARY ========================== -->
+          <section class="view-section" id="view-library" aria-labelledby="lib-title" hidden>
+            <div class="view-head">
+              <div class="view-head-text">
+                <span class="view-kicker">Generated on this computer</span>
+                <h1 class="view-title" id="lib-title">Library</h1>
+                <p class="view-lede">Every audiobook this app has produced. Files stay in the project’s data folder until you remove them.</p>
+              </div>
+              <div class="view-actions">
+                <button class="btn ghost sm" type="button" data-view="new">New audiobook</button>
+              </div>
+            </div>
+
+            <div class="lib-tools">
+              <input class="input" type="search" id="lib-search" placeholder="Search audiobooks" aria-label="Search audiobooks">
+              <select class="select" id="lib-sort" aria-label="Sort audiobooks">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="title">Title A–Z</option>
+                <option value="status">Status</option>
+              </select>
+            </div>
+
+            <div class="empty" id="lib-empty" hidden>
+              <span class="empty-title">No audiobooks yet</span>
+              <p>Upload a book and generate a reading. Finished jobs appear here with their chapter files.</p>
+              <button class="btn solid sm" type="button" data-view="new">Upload a book</button>
+            </div>
+
+            <div class="table-wrap" id="lib-wrap" hidden>
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Book</th>
+                    <th>Voice</th>
+                    <th class="num">Chapters</th>
+                    <th class="num">Length</th>
+                    <th>Created</th>
+                    <th>Status</th>
+                    <th aria-label="Actions"></th>
+                  </tr>
+                </thead>
+                <tbody id="lib-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- ========================== SETTINGS ========================= -->
+          <section class="view-section" id="view-settings" aria-labelledby="set-title" hidden>
+            <div class="view-head settings-head">
+              <div class="view-head-text">
+                <span class="view-kicker">Preferences</span>
+                <h1 class="view-title" id="set-title">Settings</h1>
+                <p class="view-lede">Engine, processing, reading and local storage. Changes apply to new work unless stated otherwise.</p>
+              </div>
+              <div class="view-actions">
+                <span class="settings-save" id="settings-save-state">Saved</span>
+              </div>
+            </div>
+
+            <div class="settings-layout">
+              <nav class="settings-nav" role="tablist" aria-label="Settings sections">
+                <button class="settings-tab" type="button" role="tab" data-settings-tab="engine" aria-selected="true">Engine</button>
+                <button class="settings-tab" type="button" role="tab" data-settings-tab="processing" aria-selected="false">Processing</button>
+                <button class="settings-tab" type="button" role="tab" data-settings-tab="reader" aria-selected="false">Reading</button>
+                <button class="settings-tab" type="button" role="tab" data-settings-tab="storage" aria-selected="false">Storage</button>
+                <button class="settings-tab" type="button" role="tab" data-settings-tab="about" aria-selected="false">About</button>
+              </nav>
+
+              <div class="settings-panes">
+                <section class="settings-pane" data-settings-panel="engine">
+                  <div class="panel settings-panel">
+                    <div class="panel-head">
+                      <div>
+                        <h3 class="panel-title">Speech engines</h3>
+                        <span class="panel-sub">Kokoro for quality · Piper for speed</span>
+                      </div>
+                      <span class="status" id="engine-state">Checking…</span>
+                    </div>
+                    <dl class="kv engine-kv" id="engine-kv"></dl>
+                    <div class="settings-actions">
+                      <button class="btn solid" type="button" id="refresh-engine">Refresh status</button>
+                      <button class="btn ghost" type="button" id="restart-engine">Restart engine</button>
+                    </div>
+                    <div class="notice" id="engine-error" hidden>
+                      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4M12 17v.01"/></svg>
+                      <span id="engine-error-text"></span>
+                    </div>
+                    <details class="engine-logs" id="engine-logs" hidden>
+                      <summary>Engine log</summary>
+                      <pre id="engine-log-text"></pre>
+                    </details>
+                  </div>
+                  <p class="hint settings-hint">Kokoro runs on CPU and produces the most natural voices. Fast Piper voices run on DirectML when available and stay usable on CPU.</p>
+                </section>
+
+                <section class="settings-pane" data-settings-panel="processing" hidden>
+                  <div class="panel settings-panel">
+                    <div class="panel-head">
+                      <div>
+                        <h3 class="panel-title">Processing</h3>
+                        <span class="panel-sub">Applies to new generations</span>
+                      </div>
+                    </div>
+                    <div class="field-row">
+                      <label class="field">
+                        <span class="field-label">Synthesis chunk size</span>
+                        <select class="select" id="set-chunk">
+                          <option value="1200">1,200 characters · most responsive</option>
+                          <option value="2000">2,000 characters · balanced</option>
+                          <option value="4000">4,000 characters · fewer parts</option>
+                          <option value="6000">6,000 characters · long passages</option>
+                          <option value="8000">8,000 characters · maximum</option>
+                        </select>
+                      </label>
+                      <p class="field-hint">Larger chunks reduce part overhead but use more memory and make each part take longer.</p>
+                    </div>
+                    <div class="field-row">
+                      <label class="field-check">
+                        <input class="checkbox" type="checkbox" id="set-align">
+                        <span>
+                          <span class="field-label">Force-align every word</span>
+                          <span class="field-hint">Uses Wav2Vec2 for precise word jumps. Turning it off is faster but word timing becomes approximate.</span>
+                        </span>
+                      </label>
+                    </div>
+                    <div class="field-row">
+                      <label class="field">
+                        <span class="field-label">Keep finished audiobooks</span>
+                        <select class="select" id="set-retention">
+                          <option value="0">Forever</option>
+                          <option value="7">7 days</option>
+                          <option value="30">30 days</option>
+                          <option value="90">90 days</option>
+                        </select>
+                      </label>
+                      <p class="field-hint">Older finished jobs are removed automatically. Active jobs are never deleted.</p>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-pane" data-settings-panel="reader" hidden>
+                  <div class="panel settings-panel">
+                    <div class="panel-head">
+                      <div>
+                        <h3 class="panel-title">Reading</h3>
+                        <span class="panel-sub">Manuscript and playback preferences</span>
+                      </div>
+                    </div>
+                    <div class="field-grid">
+                      <label class="field">
+                        <span class="field-label">Theme</span>
+                        <select class="select" id="set-theme">
+                          <option value="dark">Dark</option>
+                          <option value="light">Light</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span class="field-label">Manuscript text size</span>
+                        <select class="select" id="set-font">
+                          <option value="14">14 px</option>
+                          <option value="16">16 px</option>
+                          <option value="18">18 px</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span class="field-label">Manuscript width</span>
+                        <select class="select" id="set-width">
+                          <option value="full">Full width</option>
+                          <option value="readable">Comfortable reading</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="field-row">
+                      <label class="field-check">
+                        <input class="checkbox" type="checkbox" id="set-autoscroll">
+                        <span>
+                          <span class="field-label">Follow the spoken word</span>
+                          <span class="field-hint">Scroll the manuscript as the audiobook plays.</span>
+                        </span>
+                      </label>
+                    </div>
+                    <div class="field-row">
+                      <label class="field-check">
+                        <input class="checkbox" type="checkbox" id="set-resume">
+                        <span>
+                          <span class="field-label">Remember playback position</span>
+                          <span class="field-hint">Reopen a finished audiobook where you left off.</span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-pane" data-settings-panel="storage" hidden>
+                  <div class="panel settings-panel">
+                    <div class="panel-head">
+                      <div>
+                        <h3 class="panel-title">Local storage</h3>
+                        <span class="panel-sub" id="storage-path">—</span>
+                      </div>
+                      <button class="btn ghost sm" type="button" id="storage-refresh">Refresh</button>
+                    </div>
+                    <dl class="kv" id="storage-kv"></dl>
+                    <div class="settings-actions">
+                      <button class="btn ghost sm" type="button" id="storage-clear-previews">Clear voice previews</button>
+                      <button class="btn ghost sm" type="button" id="storage-clear-temp">Clear temporary audio</button>
+                      <button class="btn ghost sm danger" type="button" id="storage-clear-finished">Delete finished jobs</button>
+                    </div>
+                    <p class="field-hint">Deleting finished jobs removes their audio, ZIP and manuscript text from this computer. Active jobs are never touched.</p>
+                  </div>
+                </section>
+
+                <section class="settings-pane" data-settings-panel="about" hidden>
+                  <div class="panel settings-panel">
+                    <div class="panel-head">
+                      <div>
+                        <h3 class="panel-title">About</h3>
+                        <span class="panel-sub">Local, offline audiobook tools</span>
+                      </div>
+                    </div>
+                    <dl class="kv" id="about-kv"></dl>
+                    <div class="settings-actions">
+                      <a class="btn quiet sm" href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noreferrer noopener">Kokoro model</a>
+                      <a class="btn quiet sm" href="https://github.com/rhasspy/piper" target="_blank" rel="noreferrer noopener">Piper</a>
+                      <a class="btn quiet sm" href="https://fmhy.net/" target="_blank" rel="noopener noreferrer">Free Media Heck Yeah</a>
+                    </div>
+                  </div>
+                  <details class="panel settings-panel about-steps">
+                    <summary>How a book is processed</summary>
+                    <ol class="steps">
+                      <li>The file is parsed locally — EPUB spine, DOCX headings, PDF outline/pages, or TXT chapters.</li>
+                      <li>Kokoro or Piper synthesises each part. Wav2Vec2 optionally aligns every word to the waveform.</li>
+                      <li>Clicking a manuscript word seeks the audio to that word; the highlight follows playback.</li>
+                      <li>ffmpeg encodes one full-book MP3 plus per-chapter files and a ZIP manifest.</li>
+                    </ol>
+                  </details>
+                </section>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toasts" aria-live="polite"></div>
+
+  <dialog class="dlg" id="about-dialog">
+    <div class="dlg-head">
+      <h2 class="dlg-title">Audiobook Reader</h2>
+      <button class="icon-btn" type="button" data-close-dialog aria-label="Close">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="dlg-body">
+      <p>A local desktop-style tool for turning books you have the right to read into audio with <a class="linklike" href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noreferrer noopener">Kokoro-82M</a>, an 82M-parameter text-to-speech model.</p>
+      <p>Text extraction, synthesis and MP3 encoding all happen on this computer. Nothing is uploaded. Generated audio and job records stay in the app’s <code>data/</code> folder.</p>
+      <p class="hint">Respect the copyright of the books you upload. Kokoro-82M and its voices are Apache-2.0 licensed.</p>
+      <div class="dlg-foot">
+        <button class="btn solid sm" type="button" data-close-dialog>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dlg" id="confirm-dialog">
+    <div class="dlg-head">
+      <h2 class="dlg-title" id="confirm-title">Remove audiobook?</h2>
+      <button class="icon-btn" type="button" data-confirm="no" aria-label="Close">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="dlg-body">
+      <p id="confirm-text">This removes the generated audio and its record from this computer. It cannot be undone.</p>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn ghost sm" type="button" data-confirm="no">Cancel</button>
+      <button class="btn solid sm" type="button" data-confirm="yes" id="confirm-yes">Remove</button>
+    </div>
+  </dialog>
+
+  <noscript>
+    <div class="noscript">This app needs JavaScript enabled.</div>
+  </noscript>
+
+  <script src="/vendor/pdf.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

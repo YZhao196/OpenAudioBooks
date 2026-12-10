@@ -1,0 +1,239 @@
+/* -----------------------------------------------------------------------
+   YZ Design System · Programs · Desktop
+   tokens.css · version 1.0
+
+   A desktop-program reading of the yzhao.info system. The identity is
+   unchanged: neutral black surfaces, warm off-white text, hairline rules,
+   Inter only, one easing curve, no accent colour. What changes is scale
+   and behaviour — a program is not a marketing page.
+
+   Self-contained on purpose. This file shares names with the original
+   token set but depends on nothing outside this folder.
+   ----------------------------------------------------------------------- */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* --- surfaces ------------------------------------------------------
+     The black end is neutral, the grey end is warm. Never slide a
+     surface onto a warm grey.                                           */
+  --bg:            #0b0b0b;   /* window canvas                        */
+  --bg-soft:       #0f0f0f;   /* sidebar, row hover, field            */
+  --raised:        #121212;   /* menus, dialogs, command palette      */
+  --panel:         #151515;   /* wells, inspector blocks, selected row */
+  --bg-inset:      #090909;   /* table body behind a sticky header    */
+
+  /* --- text ----------------------------------------------------------
+     Four steps. Micro labels may use --dim; body copy may not.          */
+  --fg:            #f1efe9;   /* primary copy, headings, values       */
+  --muted:         #98948c;   /* secondary copy, column labels        */
+  --dim:           #5c5a55;   /* hints, disabled, decorative glyphs   */
+  --faint:         #3b3834;   /* empty-state ghost line only          */
+  --placeholder:   #6a675f;
+  --fg-inverse:    #0b0b0b;   /* text on a filled light control       */
+  --white:         #ffffff;   /* solid button hover only              */
+
+  /* --- lines ---------------------------------------------------------
+     Hairlines carry the structure. Weight the rule, don't colour it.    */
+  --line:          #232323;   /* default divider, field border        */
+  --line-strong:   #383838;   /* secondary button, drag handle        */
+  --line-subtle:   #1a1a1a;   /* divider inside a list item           */
+  --line-hover:    #4a4a4a;
+
+  /* --- program states ------------------------------------------------
+     Monochrome by rule. State is made from a wash, a weight change, a
+     glyph and a label — never a hue.                                    */
+  --hover:         rgba(241, 239, 233, 0.045);
+  --sel:           rgba(241, 239, 233, 0.070);  /* selected row        */
+  --sel-strong:    rgba(241, 239, 233, 0.110);  /* pressed, dragged    */
+  --focus:         var(--fg);
+  --focus-ring:    0 0 0 2px var(--bg), 0 0 0 4px var(--fg);
+
+  /* --- scrims and washes --------------------------------------------- */
+  --scrim:         rgba(0, 0, 0, 0.72);
+  --wash:          rgba(255, 255, 255, 0.07);
+  --grain:         0.06;       /* lowered from 0.12: dense UI stays crisp */
+
+  /* --- typeface -------------------------------------------------------
+     Inter, variable, self-hosted, one file. No second family. Figures
+     are tabular wherever numbers align.                                */
+  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+
+  --fw-light:      300;
+  --fw-regular:    400;
+  --fw-medium:     500;
+  --fw-semibold:   600;
+  --fw-bold:       700;
+  --fw-heavy:      800;
+
+  /* --- type scale -----------------------------------------------------
+     A program has no hero. The ceiling is the window title; every step
+     below it is a working size, not a display size.                    */
+  --fs-window:     24px;   /* window / view title                      */
+  --fs-h1:         20px;   /* page heading inside a view               */
+  --fs-h2:         15.5px; /* section heading, dialog title            */
+  --fs-body:       14px;   /* default copy                             */
+  --fs-sm:         13px;   /* secondary copy, table cells              */
+  --fs-xs:         12px;   /* dense meta, breadcrumb                   */
+  --fs-micro:      10.5px; /* uppercase column labels, kickers         */
+  --fs-num:        13px;   /* tabular figures                          */
+
+  --lh-title:      1.16;
+  --lh-heading:    1.30;
+  --lh-body:       1.55;
+  --lh-dense:      1.35;
+
+  --track-title:   -0.028em;
+  --track-heading: -0.016em;
+  --track-body:    -0.008em;
+  --track-label:    0.140em;
+  --track-label-mid: 0.100em;
+  --track-label-tight: 0.055em;
+
+  /* --- space ----------------------------------------------------------
+     Stops by size, not by intent. 148px section rhythm is a page
+     device; a window tops out at 48.                                  */
+  --space-1:   2px;
+  --space-2:   4px;
+  --space-3:   6px;
+  --space-4:   8px;
+  --space-5:  10px;
+  --space-6:  12px;
+  --space-7:  14px;
+  --space-8:  16px;
+  --space-9:  20px;
+  --space-10: 24px;
+  --space-11: 32px;
+  --space-12: 40px;
+  --space-13: 48px;
+  --space-14: 64px;
+
+  /* --- control geometry ----------------------------------------------- */
+  --h-control:        32px;
+  --h-control-lg:     36px;
+  --h-field:          34px;
+  --h-row:            36px;
+  --h-row-compact:    28px;
+  --h-topbar:         48px;
+  --h-rail-item:      32px;
+  --w-rail:          248px;
+  --w-rail-collapsed: 64px;
+  --w-inspector:     328px;
+  --w-dialog:        520px;
+  --w-palette:       560px;
+
+  /* --- layout ---------------------------------------------------------- */
+  --max-content:  1120px;
+  --pad-window:   24px;
+  --pad-panel:    16px;
+  --measure:      68ch;
+  --measure-tight: 54ch;
+
+  /* --- radius ----------------------------------------------------------
+     Small for controls, 8 for menu items, 14 for panels, 18 for the
+     dialog. Pill for anything you press and hold. Nothing square.      */
+  --r-xs:    4px;
+  --r-sm:    6px;
+  --r-md:    8px;
+  --r-lg:   10px;
+  --r-panel: 14px;
+  --r-xl:   18px;
+  --r-pill: 999px;
+
+  /* --- motion ----------------------------------------------------------
+     The same ease-out curve as the original, run short. A program
+     answers an action; it does not stage an entrance.                  */
+  --ease:      cubic-bezier(0.22, 0.68, 0.18, 1);
+  --dur-press: 90ms;
+  --dur-fast:  140ms;
+  --dur-base:  180ms;
+  --dur-slow:  240ms;
+  --dur-palette: 160ms;
+
+  /* --- elevation -------------------------------------------------------
+     Flat surfaces get a border and no shadow. Shadow lifts a floating
+     layer — menu, dialog, palette, toast — and nothing else.           */
+  --shadow-menu:    0 18px 44px -14px rgba(0, 0, 0, 0.85);
+  --shadow-dialog:  0 32px 80px -18px rgba(0, 0, 0, 0.90);
+  --shadow-palette: 0 40px 100px -20px rgba(0, 0, 0, 0.92);
+
+  /* --- layering --------------------------------------------------------- */
+  --z-topbar:   30;
+  --z-inspector: 35;
+  --z-menu:     60;
+  --z-palette:  80;
+  --z-toast:   100;
+}
+
+/* =======================================================================
+   Light theme — opt in
+   The dark theme's text becomes the page, its canvas becomes the text.
+   Every token keeps its name.
+   ======================================================================= */
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg:            #f1efe9;
+  --bg-soft:       #eae7e0;
+  --raised:        #fbf9f5;
+  --panel:         #e4e0d8;
+  --bg-inset:      #efece5;
+
+  --fg:            #0b0b0b;
+  --muted:         #5c5a55;
+  --dim:           #8a867e;
+  --faint:         #c2beb4;
+  --placeholder:   #9a958b;
+  --fg-inverse:    #f1efe9;
+  --white:         #000000;
+
+  --line:          #dcd7cd;
+  --line-strong:   #b9b3a7;
+  --line-subtle:   #e6e2da;
+  --line-hover:    #8a857b;
+
+  --hover:         rgba(11, 11, 11, 0.040);
+  --sel:           rgba(11, 11, 11, 0.060);
+  --sel-strong:    rgba(11, 11, 11, 0.100);
+
+  --scrim:         rgba(20, 19, 16, 0.55);
+  --wash:          rgba(0, 0, 0, 0.05);
+  --grain:         0.03;
+
+  --shadow-menu:    0 16px 38px -14px rgba(20, 19, 16, 0.30);
+  --shadow-dialog:  0 32px 70px -20px rgba(20, 19, 16, 0.35);
+  --shadow-palette: 0 40px 90px -24px rgba(20, 19, 16, 0.38);
+}
+
+/* =======================================================================
+   Density — one attribute on the window
+   comfortable (default) · compact
+   ======================================================================= */
+
+[data-density="compact"] {
+  --h-control:      28px;
+  --h-control-lg:   32px;
+  --h-field:        30px;
+  --h-row:          30px;
+  --h-rail-item:    28px;
+  --pad-window:     20px;
+  --pad-panel:      12px;
+  --fs-body:        13.5px;
+  --fs-sm:          12.5px;
+}
+
+/* =======================================================================
+   Motion preference
+   ======================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0.01ms;
+    --dur-fast:  0.01ms;
+    --dur-base:  0.01ms;
+    --dur-slow:  0.01ms;
+    --dur-palette: 0.01ms;
+  }
+}

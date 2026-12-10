@@ -1,0 +1,9 @@
+node_modules/
+data/
+.env
+.venv/
+__pycache__/
+.DS_Store
+dist/
+install.log
+.claude/
