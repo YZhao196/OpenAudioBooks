@@ -1,13 +1,29 @@
 #Requires -Version 5.1
 <#
-  Installs the local dependencies for OpenAudioBooks: Node modules, a Python
-  virtual environment with Kokoro and Piper, and the Piper voice models.
-  Run by the Windows installer, or by hand from the project folder.
+  Sets up OpenAudioBooks on Windows.
+
+  The installer ships private copies of Node, ffmpeg and the Python installer,
+  so nothing has to be installed system-wide. This script installs Python into
+  runtime\python, creates the virtual environment, installs the speech
+  packages and downloads the Piper voices.
+
+  Options:
+    -PreDownloadModels  also fetch the Kokoro and aligner models (~700 MB)
+    -SkipDependencies   only unpack the bundled Python runtime (layout check)
 #>
+
+param(
+  [switch]$PreDownloadModels,
+  [switch]$SkipDependencies
+)
 
 $ErrorActionPreference = 'Stop'
 $root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 Set-Location $root
+# Windows PowerShell does not sync the process working directory with
+# Set-Location, so native tools (npm, python) would run from wherever
+# powershell.exe started. Point them at the install folder.
+[Environment]::CurrentDirectory = $root
 
 $log = Join-Path $root 'install.log'
 try { Start-Transcript -Path $log -Force | Out-Null } catch { }
@@ -25,61 +41,132 @@ function Stop-Install($text) {
   exit 1
 }
 
+function Invoke-WithRetry($description, [scriptblock]$action, $attempts = 3) {
+  for ($attempt = 1; $attempt -le $attempts; $attempt += 1) {
+    try {
+      & $action
+      if ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { return }
+    } catch {
+      Write-Host "  $description failed: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    if ($attempt -lt $attempts) {
+      Write-Host "  retrying $description ($($attempt + 1)/$attempts)…" -ForegroundColor Yellow
+      Start-Sleep -Seconds (5 * $attempt)
+    }
+  }
+  Stop-Install "$description failed after $attempts attempts."
+}
+
 Write-Host "OpenAudioBooks setup" -ForegroundColor Green
 Write-Host "Folder: $root"
 
-Write-Step 'Checking prerequisites'
-$missing = @()
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $missing += 'Node.js 18+  https://nodejs.org' }
-if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { $missing += 'ffmpeg      https://ffmpeg.org/download.html' }
+$runtime = Join-Path $root 'runtime'
+$nodeExe = Join-Path $runtime 'node\node.exe'
+$ffmpegExe = Join-Path $runtime 'ffmpeg\ffmpeg.exe'
+$pythonDir = Join-Path $runtime 'python'
+$pythonExe = Join-Path $pythonDir 'python.exe'
+$pythonInstaller = Join-Path $runtime 'python-setup.exe'
+$venvPython = Join-Path $root '.venv\Scripts\python.exe'
 
-$python = $null
-foreach ($candidate in @('python', 'py')) {
-  if (Get-Command $candidate -ErrorAction SilentlyContinue) {
-    try {
-      $version = & $candidate -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-      if ($LASTEXITCODE -eq 0 -and $version) { $python = $candidate; break }
-    } catch { }
+Write-Step 'Checking the install folder'
+if (-not (Test-Path $nodeExe)) { Stop-Install "The bundled Node runtime is missing ($nodeExe). Run the installer again." }
+if (-not (Test-Path $ffmpegExe)) { Stop-Install "The bundled ffmpeg is missing ($ffmpegExe). Run the installer again." }
+if (-not (Test-Path (Join-Path $root 'node_modules\express'))) {
+  if (Get-Command npm -ErrorAction SilentlyContinue) {
+    Write-Host '  node_modules is missing; installing with the system npm…' -ForegroundColor Yellow
+    Invoke-WithRetry 'npm install' { & npm install --omit=dev --no-audit --no-fund } 2
+  } else {
+    Stop-Install 'The bundled Node packages are missing. Run the installer again.'
   }
 }
-if (-not $python) { $missing += 'Python 3.10–3.12  https://python.org/downloads' }
 
-if ($missing.Count -gt 0) {
-  foreach ($item in $missing) { Write-Host "  missing: $item" -ForegroundColor Yellow }
-  Stop-Install 'Install the missing programs above, then run this setup again.'
+$drive = (Get-Item $root).PSDrive
+$freeGb = [math]::Round($drive.Free / 1GB, 1)
+Write-Host "  node $(& $nodeExe -v), ffmpeg present, ${freeGb} GB free"
+if ($drive.Free -lt 7GB) {
+  Stop-Install "At least 7 GB of free disk space is needed (${freeGb} GB available)."
 }
-Write-Host "  node $(node -v), python $version, ffmpeg ok" -ForegroundColor DarkGray
 
-Write-Step 'Installing Node packages'
-& npm install --omit=dev --no-audit --no-fund
-if ($LASTEXITCODE -ne 0) { Stop-Install 'npm install failed. Check your internet connection and proxy settings.' }
+Write-Step 'Installing the private Python runtime'
+if (-not (Test-Path $pythonExe)) {
+  if (-not (Test-Path $pythonInstaller)) { Stop-Install 'The bundled Python installer is missing. Run the installer again.' }
+  Write-Host '  unpacking Python 3.11 (this takes a minute)…'
+  $arguments = @(
+    '/quiet',
+    'InstallAllUsers=0',
+    "TargetDir=`"$pythonDir`"",
+    'Include_pip=1',
+    'Include_launcher=0',
+    'InstallLauncherAllUsers=0',
+    'AssociateFiles=0',
+    'Shortcuts=0',
+    'PrependPath=0',
+    'Include_test=0',
+    'Include_doc=0',
+    'Include_tcltk=0',
+    'SimpleInstall=1'
+  )
+  $process = Start-Process -FilePath $pythonInstaller -ArgumentList $arguments -WorkingDirectory $root -Wait -PassThru
+  if ($process.ExitCode -ne 0 -and -not (Test-Path $pythonExe)) {
+    Stop-Install "Python setup failed with exit code $($process.ExitCode)."
+  }
+}
+if (-not (Test-Path $pythonExe)) { Stop-Install 'Python could not be installed into the app folder.' }
+Write-Host "  python $(& $pythonExe -c 'import sys; print(sys.version.split()[0])')"
 
-$venv = Join-Path $root '.venv'
-$venvPython = Join-Path $venv 'Scripts\python.exe'
+if ($SkipDependencies) {
+  Write-Step 'Skipping package installation (-SkipDependencies)'
+  try { Stop-Transcript | Out-Null } catch { }
+  exit 0
+}
+
 if (-not (Test-Path $venvPython)) {
-  Write-Step 'Creating the Python environment'
-  & $python -m venv $venv
-  if ($LASTEXITCODE -ne 0) { Stop-Install 'Could not create the Python virtual environment.' }
+  Write-Step 'Creating the virtual environment'
+  & $pythonExe -m venv (Join-Path $root '.venv')
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) { Stop-Install 'Could not create the virtual environment.' }
 }
 
-Write-Step 'Installing the speech engine (this download is about 1 GB)'
-& $venvPython -m pip install --upgrade pip --quiet
-& $venvPython -m pip install "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts
-if ($LASTEXITCODE -ne 0) { Stop-Install 'Installing the Python speech packages failed.' }
+Write-Step 'Installing pip'
+Invoke-WithRetry 'pip upgrade' { & $venvPython -m pip install --upgrade pip --quiet }
+
+Write-Step 'Installing the speech packages (about 1 GB)'
+Invoke-WithRetry 'speech packages' {
+  & $venvPython -m pip install --retries 5 --timeout 60 "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts
+}
 
 Write-Step 'Enabling GPU support for the fast voices'
-& $venvPython -m pip install onnxruntime-directml --quiet
+& $venvPython -m pip uninstall -y onnxruntime --quiet | Out-Null
+& $venvPython -m pip install --retries 5 --timeout 60 onnxruntime-directml --quiet
 if ($LASTEXITCODE -ne 0) {
-  Write-Host '  DirectML is unavailable; the fast voices will use the CPU.' -ForegroundColor Yellow
+  Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
+  & $venvPython -m pip install --retries 5 --timeout 60 onnxruntime --quiet
 }
 
 Write-Step 'Downloading the Piper voices (about 300 MB)'
 $voiceDir = Join-Path $root 'data\piper'
 New-Item -ItemType Directory -Force -Path $voiceDir | Out-Null
-& $venvPython -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir $voiceDir
-if ($LASTEXITCODE -ne 0) {
-  Write-Host '  Voice download failed. The app will retry when you pick a voice.' -ForegroundColor Yellow
+Invoke-WithRetry 'voice download' {
+  & $venvPython -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir $voiceDir
+} 2
+
+if ($PreDownloadModels) {
+  Write-Step 'Downloading the Kokoro model (about 330 MB)'
+  Invoke-WithRetry 'Kokoro model' {
+    & $venvPython -c "from huggingface_hub import snapshot_download; snapshot_download('hexgrad/Kokoro-82M')"
+  } 2
+  Write-Step 'Downloading the word aligner (about 360 MB)'
+  Invoke-WithRetry 'aligner model' {
+    & $venvPython -c "import torchaudio; torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H.get_model()"
+  } 2
 }
+
+Write-Step 'Verifying the installation'
+& $venvPython -c "import kokoro, piper, torch, soundfile, onnxruntime; print('speech packages ok')"
+if ($LASTEXITCODE -ne 0) { Stop-Install 'The speech packages did not import correctly. See install.log.' }
+& $ffmpegExe -version | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Install 'The bundled ffmpeg did not start.' }
+& $nodeExe -e "require('express'); console.log('node packages ok')"
+if ($LASTEXITCODE -ne 0) { Stop-Install 'The bundled Node packages did not load.' }
 
 Write-Step 'Finishing'
 Write-Host 'OpenAudioBooks is ready. Start it from the Start menu, or run start.cmd.' -ForegroundColor Green

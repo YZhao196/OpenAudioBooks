@@ -196,7 +196,9 @@ async function status() {
     voices: health ? health.voices : 0,
     sampleRate: health ? health.sampleRate : 24000,
     torch: health ? health.torch : null,
-    cuda: health ? Boolean(health.cuda) : false
+    cuda: health ? Boolean(health.cuda) : false,
+    mps: health ? Boolean(health.mps) : false,
+    device: health ? health.device || 'cpu' : 'cpu'
   };
 }
 

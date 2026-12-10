@@ -32,20 +32,26 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=no
 DisableWelcomePage=no
+ExtraDiskSpaceRequired=7000000000
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+Name: "models"; Description: "Download the speech models now (about 700 MB, makes the first audiobook start immediately)"; GroupDescription: "Speech models:"; Flags: checkedonce
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules\*,.venv\*,data\*,.git\*,.claude\*,__pycache__\*,dist\*,installer\*,*.log,.env"
+Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules\*,.venv\*,data\*,.git\*,.github\*,.claude\*,__pycache__\*,dist\*,installer\*,*.log,.env"
+Source: "..\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "vendor\node\node.exe"; DestDir: "{app}\runtime\node"; Flags: ignoreversion
+Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\ffmpeg"; Flags: ignoreversion
+Source: "vendor\python-3.11.9-amd64.exe"; DestDir: "{app}\runtime"; DestName: "python-setup.exe"; Flags: ignoreversion
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "Start the local audiobook reader"
-Name: "{group}\Open data folder"; Filename: "{app}"
+Name: "{group}\Open data folder"; Filename: "{app}\data"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
@@ -57,31 +63,43 @@ function InitializeSetup(): Boolean;
 begin
   Result := True;
   MsgBox(
-    'OpenAudioBooks uses Node.js, Python 3.10–3.12 and ffmpeg. Make sure all three are installed and on your PATH before continuing.' + #13#10#13#10 +
-    'Setup then downloads about 1.3 GB of speech packages and voices, so it needs an internet connection and a few minutes.',
+    'OpenAudioBooks includes its own copies of Node, ffmpeg and Python, so nothing else needs to be installed first.' + #13#10#13#10 +
+    'Setup then downloads about 1.3 GB of speech packages and voices, plus 700 MB of models if you keep that option ticked. It needs an internet connection and a few minutes.',
     mbInformation, MB_OK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
+  Params: String;
 begin
   if CurStep = ssPostInstall then
   begin
-    WizardForm.StatusLabel.Caption := 'Installing Node and Python dependencies. This can take several minutes…';
-    if not Exec(
-      'powershell.exe',
-      '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '"',
-      ExpandConstant('{app}'),
-      SW_SHOWNORMAL,
-      ewWaitUntilTerminated,
-      ResultCode) then
+    Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '"';
+    if WizardIsTaskSelected('models') then
+      Params := Params + ' -PreDownloadModels';
+
+    WizardForm.StatusLabel.Caption := 'Installing Python and the speech packages. This can take several minutes…';
+    if not Exec('powershell.exe', Params, ExpandConstant('{app}'), SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
     begin
       MsgBox('Could not start the dependency setup. Open install.ps1 in the install folder and run it by hand.', mbError, MB_OK);
     end
     else if ResultCode <> 0 then
     begin
       MsgBox('Dependency setup did not finish. See install.log in the install folder, then run install.ps1 again.', mbError, MB_OK);
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if DirExists(ExpandConstant('{app}\data')) then
+    begin
+      if MsgBox('Also delete your uploaded books, generated audiobooks and settings?',
+        mbConfirmation, MB_YESNO) = IDYES then
+        DelTree(ExpandConstant('{app}\data'), True, True, True);
     end;
   end;
 end;

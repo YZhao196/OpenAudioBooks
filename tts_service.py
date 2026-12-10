@@ -151,6 +151,20 @@ _state = {
 }
 
 
+def detect_kokoro_device():
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
+
+
 def _torch_info():
     try:
         import torch
@@ -158,27 +172,41 @@ def _torch_info():
         return {
             "torch": torch.__version__,
             "cuda": bool(torch.cuda.is_available()),
+            "mps": bool(getattr(getattr(torch.backends, "mps", None), "is_available", lambda: False)()),
+            "device": detect_kokoro_device(),
         }
     except Exception as exc:  # pragma: no cover - environment dependent
-        return {"torch": None, "cuda": False, "error": str(exc)}
+        return {"torch": None, "cuda": False, "mps": False, "device": "cpu", "error": str(exc)}
 
 
 def _hint(message):
     lowered = message.lower()
     if "espeak" in lowered:
-        return message + " Install espeak-ng (Windows MSI) and restart the engine."
+        return message + " Install espeak-ng (the Windows MSI, or `brew install espeak-ng` on macOS) and restart the engine."
     if "misaki" in lowered and "not found" in lowered:
         return message + " Install the matching misaki language extra, then restart."
     return message
 
 
+_kokoro_device = "cpu"
+
+
 def get_pipeline(lang_code):
+    global _kokoro_device
     with _pipeline_lock:
         if lang_code not in _pipelines:
             from kokoro import KPipeline
 
-            print(f"[kokoro] loading language '{lang_code}'…", flush=True)
-            _pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=MODEL_ID)
+            device = _kokoro_device
+            print(f"[kokoro] loading language '{lang_code}' on {device}…", flush=True)
+            try:
+                _pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device=device)
+            except Exception as exc:
+                if device == "cpu":
+                    raise
+                print(f"[kokoro] {device} failed ({exc}); falling back to CPU", flush=True)
+                _kokoro_device = "cpu"
+                _pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device="cpu")
             print(f"[kokoro] language '{lang_code}' ready", flush=True)
         return _pipelines[lang_code]
 
@@ -597,6 +625,9 @@ def main():
     parser.add_argument("--no-preload", action="store_true")
     args = parser.parse_args()
 
+    global _kokoro_device
+    _kokoro_device = detect_kokoro_device()
+    print(f"[kokoro] device: {_kokoro_device}", flush=True)
     sweep_temp_files()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True

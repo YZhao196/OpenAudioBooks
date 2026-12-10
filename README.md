@@ -33,18 +33,37 @@ with a CPU fallback:
 
 Download `OpenAudioBooks-<version>-setup.exe` from the
 [releases page](https://github.com/YZhao196/OpenAudioBooks/releases) and run
-it. The installer copies the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`,
-then downloads the Node packages, the Python speech packages (~1 GB) and the
-Piper voices. Node.js 18+, Python 3.10–3.12 and ffmpeg must already be on
-`PATH`; setup stops with a list of anything missing.
+it. Nothing needs to be installed first: the setup ships its own copies of
+Node, ffmpeg and the Python 3.11 installer, and installs Python privately into
+the app folder rather than system-wide.
 
-It creates Start-menu and optional desktop shortcuts that run `start.cmd`.
-Re-running a newer installer upgrades the app in place and keeps your books in
-the `data` folder. Uninstalling leaves that folder alone.
+Setup adds the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`, then installs
+the speech packages (~1 GB), the Piper voices (~300 MB) and, unless you untick
+it, the Kokoro and aligner models (~700 MB) so the first audiobook starts
+immediately. It creates Start-menu and optional desktop shortcuts, verifies
+that every component imports, and keeps your `data` folder when you upgrade.
+Uninstalling asks whether to delete your books.
 
-To build the installer yourself, run `powershell -ExecutionPolicy Bypass -File installer\build.ps1`
-with [Inno Setup](https://jrsoftware.org/isdl.php) on `PATH`; the result is
-written to `dist\`.
+To build the installer yourself, run
+`powershell -ExecutionPolicy Bypass -File installer\build.ps1` with
+[Inno Setup](https://jrsoftware.org/isdl.php) on `PATH`. The script vendors
+the runtimes into `installer\vendor` (git-ignored) and writes
+`dist\OpenAudioBooks-<version>-setup.exe`.
+
+### macOS
+
+Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, drag
+`OpenAudioBooks` out of the disk image, then double-click
+`install-mac.command`. If Gatekeeper blocks it, right-click → Open.
+
+The script offers to install Node, ffmpeg and Python 3.11 with Homebrew when
+they are missing, then installs the speech packages, downloads the voices and
+creates `~/Applications/OpenAudioBooks.app`. Kokoro uses the Metal (MPS) GPU
+when available; Piper voices run on the CPU (there is no DirectML on macOS).
+
+`installer/build-mac.sh` builds the DMG on a Mac, and
+`.github/workflows/release.yml` builds and attaches it automatically when a
+release is published.
 
 ### From source
 
@@ -58,7 +77,9 @@ npm start
 ```
 
 `install.ps1` performs the same dependency steps in one go, which is useful
-after pulling a new version.
+after pulling a new version. On macOS the equivalent steps use
+`python3 -m venv .venv` and `.venv/bin/python`, or you can run
+`./install-mac.command`.
 
 Open <http://127.0.0.1:4173>. The app starts `tts_service.py` with the project
 venv automatically. The engine panel shows **Loading model** while it warms up,
