@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const config = require('./config');
 const tts = require('./tts');
+const { scrubPaths } = require('./sanitize');
 const { chunkText, tokenize, tokenizeIndexed } = require('./chunk');
 const {
   concatMp3,
@@ -22,6 +23,16 @@ const chunksByJob = new Map();
 const clients = new Map();
 const textCache = new Map();
 const aborters = new Map();
+
+const MAX_JOBS = 200;
+
+function isSafeChapterFile(name) {
+  if (typeof name !== 'string' || !name || name.length > 200) return false;
+  if (path.isAbsolute(name)) return false;
+  if (/[\\/]/.test(name) || name.includes('..')) return false;
+  if (path.basename(name) !== name) return false;
+  return /\.mp3$/i.test(name);
+}
 
 class JobError extends Error {
   constructor(message, status = 400) {
@@ -57,8 +68,8 @@ function publicJob(job) {
     totalRequests: job.totalRequests,
     completedRequests: job.completedRequests,
     charsUsed: job.charsUsed,
-    message: job.message,
-    error: job.error,
+    message: scrubPaths(job.message),
+    error: scrubPaths(job.error),
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
     audio: job.audio,
@@ -74,7 +85,7 @@ function publicJob(job) {
         requests: c.requests,
         completed: c.completed,
         status: c.status,
-        error: c.error || '',
+        error: scrubPaths(c.error || ''),
         durationSec: c.durationSec,
         bytes: c.bytes,
         file: c.file || ''
@@ -246,11 +257,25 @@ function timesFromSegments(text, segments) {
 function timesFromWords(text, words) {
   return alignHeardTimes(text, heardFromWords(words));
 }
+
+// Never evict finished audiobooks to make room. When the cap is reached the
+// user must delete jobs explicitly from Settings → Storage.
+function jobCapacityError(count = jobs.size) {
+  if (count < MAX_JOBS) return null;
+  return new JobError(
+    `The job limit (${MAX_JOBS}) has been reached. Delete finished jobs in Settings → Storage before starting another audiobook.`,
+    507
+  );
+}
+
 function createJob(book, options) {
   const indexes = Array.isArray(options.chapters) ? [...new Set(options.chapters.map(Number))] : [];
   const selected = indexes.map((i) => book.chapters[i]).filter(Boolean);
   if (!selected.length) throw new JobError('Select at least one chapter.');
   if (!options.voice) throw new JobError('Choose a voice.');
+
+  const capacityError = jobCapacityError();
+  if (capacityError) throw capacityError;
 
   const cfg = config.get();
   const id = crypto.randomUUID();
@@ -477,7 +502,9 @@ async function run(job) {
 }
 
 async function assemble(job, bookPcmPath, bookFormat) {
-  const done = job.chapters.filter((c) => c.status === 'done' && c.file);
+  const done = job.chapters.filter(
+    (c) => c.status === 'done' && isSafeChapterFile(c.file)
+  );
   const combined = path.join(jobDir(job.id), 'audiobook.mp3');
 
   if (done.length && bookFormat) {
@@ -634,6 +661,11 @@ function loadJobs() {
     if (!fs.existsSync(file)) continue;
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      // The persisted id must match its directory and be a UUID; otherwise a
+      // tampered job.json could drive path joins elsewhere.
+      if (saved.id !== name || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved.id)) {
+        continue;
+      }
       if (saved.status === 'running' || saved.status === 'queued') {
         saved.status = 'interrupted';
         saved.message = 'The app restarted before this job finished.';
@@ -648,6 +680,7 @@ function loadJobs() {
       }
       saved.cancelRequested = false;
       for (const chapter of saved.chapters || []) {
+        if (chapter.file && !isSafeChapterFile(chapter.file)) chapter.file = '';
         if (chapter.file) continue;
         const prefix = `${String(chapter.index + 1).padStart(3, '0')}-`;
         const match = fs.readdirSync(path.join(JOBS_DIR, name)).find((entry) => entry.startsWith(prefix) && entry.endsWith('.mp3'));
@@ -670,6 +703,8 @@ function loadJobs() {
 
 module.exports = {
   JobError,
+  MAX_JOBS,
+  jobCapacityError,
   createJob,
   getJob,
   getChapterText,
@@ -681,5 +716,6 @@ module.exports = {
   subscribe,
   loadJobs,
   publicJob,
-  jobDir
+  jobDir,
+  isSafeChapterFile
 };

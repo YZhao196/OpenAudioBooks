@@ -385,7 +385,14 @@
                           <option value="90">90 days</option>
                         </select>
                       </label>
-                      <p class="field-hint">Older finished jobs are removed automatically. Active jobs are never deleted.</p>
+                      <p class="field-hint">Off by default (Forever). Choosing a period is an explicit opt-in to automatic deletion; active jobs are never deleted.</p>
+                    </div>
+                    <div class="field-row">
+                      <label class="field">
+                        <span class="field-label">Storage budget (GB)</span>
+                        <input class="input" type="number" id="set-budget" min="1" max="2000" step="1" inputmode="numeric">
+                      </label>
+                      <p class="field-hint">When generated audio reaches this size, new audiobooks are refused. Existing files are never deleted automatically to make room — free space in Storage first.</p>
                     </div>
                   </div>
                 </section>

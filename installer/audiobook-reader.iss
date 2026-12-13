@@ -46,8 +46,11 @@ Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createalls
 Source: "..\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "vendor\node\node.exe"; DestDir: "{app}\runtime\node"; Flags: ignoreversion
 Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\ffmpeg"; Flags: ignoreversion
-Source: "vendor\python-3.11.9-amd64.exe"; DestDir: "{app}\runtime"; DestName: "python-setup.exe"; Flags: ignoreversion
+Source: "vendor\python-3.11.9.nupkg"; DestDir: "{app}\runtime"; DestName: "python.nupkg"; Flags: ignoreversion
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{app}\runtime\python-setup.exe"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "Start the local audiobook reader"

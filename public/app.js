@@ -411,9 +411,16 @@
         ['Voice previews', `${size(data.previewsBytes)} · ${fmtNum(data.previewsFiles)} files`],
         ['Uploaded files', size(data.booksBytes)],
         ['Temporary audio', size(data.tmpBytes)],
-        ['Total', size(data.totalBytes)]
+        ['Total', `${size(data.totalBytes)} of ${fmtNum(data.budgetGb || 0)} GB budget`]
       ];
       els.storageKv.replaceChildren(...rows.flatMap(([key, value]) => [h('dt', { text: key }), h('dd', { text: value })]));
+      if (data.overBudget) {
+        toast(
+          'Storage budget is full',
+          'New audiobooks are refused until you delete finished jobs or raise the budget.',
+          'block'
+        );
+      }
     } catch (error) {
       els.storageKv.replaceChildren(h('dt', { text: 'Storage' }), h('dd', { text: error.message }));
     }
@@ -454,6 +461,7 @@
     els.setChunk.value = String(state.settings?.chunkChars || 2000);
     els.setAlign.checked = state.settings?.align !== false;
     els.setRetention.value = String(state.settings?.retentionDays || 0);
+    if (els.setBudget) els.setBudget.value = String(state.settings?.storageBudgetGb || 20);
     els.setTheme.value = document.documentElement.dataset.theme || 'dark';
     els.setFont.value = readerValue('ab.readerFont', '14');
     els.setWidth.value = readerValue('ab.readerWidth', 'full');
@@ -765,7 +773,11 @@
     if (!pdfDocuments.has(bookId)) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.js';
       const loading = window.pdfjsLib
-        .getDocument({ url: `/api/books/${encodeURIComponent(bookId)}/file` })
+        .getDocument({
+          url: `/api/books/${encodeURIComponent(bookId)}/file`,
+          // CVE-2024-4367: never compile Type-3 glyphs with new Function().
+          isEvalSupported: false
+        })
         .promise.catch((error) => {
           pdfDocuments.delete(bookId);
           throw error;
@@ -1298,7 +1310,7 @@
     els.manuscriptTime.textContent = '';
     els.manuscriptMore.hidden = true;
     els.manuscriptBody.replaceChildren(
-      h('div', { class: 'manuscript-empty' }, h('div', { class: 'sk w-80' }), h('div', { class: 'sk w-60', style: 'margin-top:10px' }))
+      h('div', { class: 'manuscript-empty' }, h('div', { class: 'sk w-80' }), h('div', { class: 'sk w-60 sk-gap' }))
     );
 
     try {
@@ -2497,6 +2509,7 @@
       setChunk: $('#set-chunk'),
       setAlign: $('#set-align'),
       setRetention: $('#set-retention'),
+      setBudget: $('#set-budget'),
       setTheme: $('#set-theme'),
       setFont: $('#set-font'),
       setWidth: $('#set-width'),
@@ -2675,6 +2688,7 @@
     els.setChunk?.addEventListener('change', () => queueSettingsSave({ chunkChars: Number(els.setChunk.value) }));
     els.setAlign?.addEventListener('change', () => queueSettingsSave({ align: els.setAlign.checked }));
     els.setRetention?.addEventListener('change', () => queueSettingsSave({ retentionDays: Number(els.setRetention.value) }));
+    els.setBudget?.addEventListener('change', () => queueSettingsSave({ storageBudgetGb: Number(els.setBudget.value) }));
     els.setTheme?.addEventListener('change', () => {
       applyTheme(els.setTheme.value);
       renderSettings();

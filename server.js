@@ -10,6 +10,7 @@ const engine = require('./src/engine');
 const { extractBook } = require('./src/extract');
 const tts = require('./src/tts');
 const jobs = require('./src/jobs');
+const { scrubPaths } = require('./src/sanitize');
 const { ffmpegAvailable } = require('./src/audio');
 
 const app = express();
@@ -18,6 +19,101 @@ app.disable('x-powered-by');
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function hostnameOf(hostHeader) {
+  try {
+    return new URL(`http://${String(hostHeader || '')}`).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isLoopbackHost(hostHeader) {
+  return LOOPBACK_HOSTS.has(hostnameOf(hostHeader));
+}
+
+function sameOrigin(origin, hostHeader) {
+  try {
+    const url = new URL(String(origin || ''));
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    return url.host.toLowerCase() === String(hostHeader || '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function isStateChanging(method) {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(String(method || '').toUpperCase());
+}
+
+function sameSiteRequest(req) {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site) return site === 'same-origin' || site === 'none';
+  const origin = req.headers.origin;
+  if (origin) return sameOrigin(origin, req.headers.host);
+  return false;
+}
+
+// GET routes that walk the disk or force outbound network calls are only
+// served to clients that identify themselves as same-site (modern browsers
+// always send Sec-Fetch-Site). Legacy clients that send neither header are
+// refused rather than allowed to drive them.
+const EXPENSIVE_GET_PATHS = new Set(['/api/storage', '/api/health', '/api/settings']);
+
+// DNS-rebinding defence: only requests addressed to a loopback host are
+// served. Cross-site requests are rejected for every method (a cross-site GET
+// must not reach storage walks or cache-bypassing fetches), and state-changing
+// requests additionally validate Origin. This also covers the body-less
+// destructive POST routes.
+app.use((req, res, next) => {
+  const host = req.headers.host;
+  if (!isLoopbackHost(host)) {
+    return res.status(403).json({ error: 'Forbidden.' });
+  }
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return res.status(403).json({ error: 'Cross-site request blocked.' });
+  }
+  if (isStateChanging(req.method)) {
+    const origin = req.headers.origin;
+    if (origin && !sameOrigin(origin, host)) {
+      return res.status(403).json({ error: 'Cross-origin request blocked.' });
+    }
+  } else {
+    // Express routing is case-insensitive and ignores a trailing slash, so
+    // normalise before matching the expensive-route allowlist.
+    const routePath = String(req.path || '').toLowerCase().replace(/\/+$/, '') || '/';
+    if (EXPENSIVE_GET_PATHS.has(routePath) && !sameSiteRequest(req)) {
+      return res.status(403).json({ error: 'This endpoint requires a same-origin request.' });
+    }
+  }
+  next();
+});
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join('; ');
+
+app.use((req, res, next) => {
+  res.set('Content-Security-Policy', CSP);
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'DENY');
+  res.set('Referrer-Policy', 'no-referrer');
+  next();
+});
 
 app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
 app.use(express.json({ limit: '1mb' }));
@@ -35,6 +131,45 @@ for (const name of fs.readdirSync(BOOK_DIR)) {
 const PDFJS_BUILD = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'build');
 const PREVIEW_TEXT = 'Hello. This is how this voice will read your book.';
 const previewJobs = new Map();
+
+// Keep the combined in-flight upload buffering bounded. Two concurrent 120 MB
+// bodies plus extraction headroom stays well below the old four-upload peak.
+const MAX_ACTIVE_UPLOADS = 2;
+const MAX_UPLOAD_BUFFER_BYTES = 200 * 1024 * 1024;
+const MAX_ACTIVE_JOBS = 2;
+const MAX_PREVIEW_FILES = 200;
+let activeUploads = 0;
+let activeUploadBytes = 0;
+
+function prunePreviews() {
+  let names;
+  try {
+    names = fs.readdirSync(PREVIEW_DIR);
+  } catch {
+    return;
+  }
+  if (names.length < MAX_PREVIEW_FILES) return;
+  const files = names
+    .map((name) => {
+      const full = path.join(PREVIEW_DIR, name);
+      let mtime = 0;
+      try {
+        mtime = fs.statSync(full).mtimeMs;
+      } catch {
+        /* ignore */
+      }
+      return { full, mtime };
+    })
+    .sort((a, b) => a.mtime - b.mtime);
+  const excess = files.length - MAX_PREVIEW_FILES + 1;
+  for (let i = 0; i < excess; i += 1) {
+    try {
+      fs.rmSync(files[i].full, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 function previewFile(voice, speed) {
   const key = crypto
@@ -133,7 +268,9 @@ async function latestRelease() {
 }
 
 app.get('/api/update', async (req, res) => {
-  const force = req.query.force === '1';
+  // A cache-bypassing force call makes outbound requests, so only honour it
+  // for same-site callers.
+  const force = req.query.force === '1' && sameSiteRequest(req);
   if (!force && updateCache.data && Date.now() - updateCache.at < 60 * 60 * 1000) {
     return res.json(updateCache.data);
   }
@@ -174,7 +311,8 @@ app.post('/api/settings', async (req, res, next) => {
     config.update({
       chunkChars: body.chunkChars,
       align: body.align,
-      retentionDays: body.retentionDays
+      retentionDays: body.retentionDays,
+      storageBudgetGb: body.storageBudgetGb
     });
     res.json({
       ...config.publicSettings(),
@@ -223,24 +361,38 @@ function directoryUsage(dir) {
   return { bytes, files };
 }
 
-app.get('/api/storage', (req, res) => {
-  const jobsDir = path.join(config.DATA_DIR, 'jobs');
-  const jobsUsage = directoryUsage(jobsDir);
+function storageUsage() {
+  const jobsUsage = directoryUsage(path.join(config.DATA_DIR, 'jobs'));
   const previews = directoryUsage(PREVIEW_DIR);
-  const books = directoryUsage(BOOK_DIR);
+  const booksUsage = directoryUsage(BOOK_DIR);
   const tmp = directoryUsage(path.join(config.DATA_DIR, 'tts-tmp'));
+  return {
+    jobsUsage,
+    previews,
+    booksUsage,
+    tmp,
+    totalBytes: jobsUsage.bytes + previews.bytes + booksUsage.bytes + tmp.bytes
+  };
+}
+
+app.get('/api/storage', (req, res) => {
+  const usage = storageUsage();
   const list = jobs.listJobs();
+  const budgetBytes = config.storageBudgetBytes();
   res.json({
-    dataDir: config.DATA_DIR,
+    dataDir: 'data',
     jobs: list.length,
     activeJobs: list.filter((job) => job.status === 'queued' || job.status === 'running').length,
     finishedJobs: list.filter((job) => !['queued', 'running'].includes(job.status)).length,
-    jobsBytes: jobsUsage.bytes,
-    previewsBytes: previews.bytes,
-    previewsFiles: previews.files,
-    booksBytes: books.bytes,
-    tmpBytes: tmp.bytes,
-    totalBytes: jobsUsage.bytes + previews.bytes + books.bytes + tmp.bytes
+    jobsBytes: usage.jobsUsage.bytes,
+    previewsBytes: usage.previews.bytes,
+    previewsFiles: usage.previews.files,
+    booksBytes: usage.booksUsage.bytes,
+    tmpBytes: usage.tmp.bytes,
+    totalBytes: usage.totalBytes,
+    budgetGb: config.get().storageBudgetGb,
+    budgetBytes,
+    overBudget: usage.totalBytes >= budgetBytes
   });
 });
 
@@ -289,7 +441,7 @@ app.post('/api/storage/finished-jobs', (req, res) => {
 
 app.get('/api/voices', async (req, res, next) => {
   try {
-    const force = req.query.force === '1';
+    const force = req.query.force === '1' && sameSiteRequest(req);
     if (!force && voiceCache.list && Date.now() - voiceCache.at < 10 * 60 * 1000) {
       return res.json({ voices: voiceCache.list, cached: true });
     }
@@ -309,6 +461,7 @@ app.post('/api/voices/preview', async (req, res, next) => {
     const previewSpeed = Math.min(2, Math.max(0.5, Number(speed) || 1));
     const file = previewFile(voiceId, previewSpeed);
     if (!fs.existsSync(file)) {
+      prunePreviews();
       let pending = previewJobs.get(file);
       if (!pending) {
         pending = tts
@@ -338,7 +491,65 @@ app.get('/vendor/pdf.worker.js', (req, res, next) => {
   });
 });
 
-app.post('/api/books', express.raw({ type: () => true, limit: '120mb' }), async (req, res) => {
+// Only ebook-shaped bodies are buffered. Combined with the origin check, this
+// stops arbitrary cross-site "simple request" uploads.
+const UPLOAD_CONTENT_TYPES = new Set([
+  'application/pdf',
+  'application/epub+zip',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.oasis.opendocument.text',
+  'application/msword',
+  'application/rtf',
+  'text/rtf',
+  'application/x-mobipocket-ebook',
+  'application/vnd.amazon.ebook',
+  'application/x-mobi8-ebook',
+  'application/x-fictionbook+xml',
+  'application/xml',
+  'text/xml',
+  'application/xhtml+xml',
+  'application/octet-stream',
+  'text/plain',
+  'text/markdown',
+  'text/x-markdown',
+  'text/html'
+]);
+
+function isAllowedUploadType(req) {
+  const type = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  return UPLOAD_CONTENT_TYPES.has(type);
+}
+
+// Gate before the body is buffered so several 120 MB uploads cannot be read
+// into memory at once.
+function uploadGate(req, res, next) {
+  if (activeUploads >= MAX_ACTIVE_UPLOADS) {
+    return res.status(429).json({ error: 'Too many uploads in progress. Try again shortly.' });
+  }
+  const declared = Math.max(0, Number(req.headers['content-length']) || 0);
+  if (declared && activeUploadBytes + declared > MAX_UPLOAD_BUFFER_BYTES) {
+    return res.status(429).json({ error: 'Too much upload data is being processed at once. Try again shortly.' });
+  }
+  activeUploads += 1;
+  activeUploadBytes += declared;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeUploads -= 1;
+    activeUploadBytes = Math.max(0, activeUploadBytes - declared);
+  };
+  res.once('finish', release);
+  res.once('close', release);
+  next();
+}
+
+app.post('/api/books', uploadGate, express.raw({ type: isAllowedUploadType, limit: '120mb' }), async (req, res) => {
   try {
     const filename = String(req.query.name || 'book').slice(0, 240).replace(/[\\/:*?"<>|]/g, ' ');
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
@@ -373,8 +584,11 @@ app.post('/api/books', express.raw({ type: () => true, limit: '120mb' }), async 
       }))
     });
   } catch (err) {
-    if (!err.status) console.error(err);
-    res.status(err.status || 422).json({ error: err.message || 'Could not read this file.' });
+    if (!err.status) {
+      console.error(err);
+      return res.status(422).json({ error: 'Could not read this file. Check that it is a supported, valid ebook.' });
+    }
+    res.status(err.status).json({ error: scrubPaths(err.message || 'Could not read this file.') });
   }
 });
 
@@ -400,10 +614,24 @@ app.post('/api/jobs', async (req, res, next) => {
 
     const status = await engine.status();
     if (status.phase === 'error' || (!status.online && status.phase !== 'loading' && status.phase !== 'starting')) {
-      return res.status(503).json({ error: status.message || 'The Kokoro engine is not ready.' });
+      return res.status(503).json({ error: scrubPaths(status.message || 'The Kokoro engine is not ready.') });
     }
     if (!ffmpegAvailable()) {
       return res.status(503).json({ error: 'ffmpeg is required to encode chapters to MP3. Install ffmpeg and restart the app.' });
+    }
+
+    const activeJobs = jobs
+      .listJobs()
+      .filter((job) => job.status === 'queued' || job.status === 'running').length;
+    if (activeJobs >= MAX_ACTIVE_JOBS) {
+      return res.status(429).json({ error: 'Two generations are already running. Wait for one to finish.' });
+    }
+
+    // Refuse new work when the disk budget is full. Existing audiobooks are
+    // never deleted to make room; the user chooses what to remove.
+    const budgetError = config.storageBudgetError(storageUsage().totalBytes);
+    if (budgetError) {
+      return res.status(507).json({ error: budgetError });
     }
 
     const cfg = config.get();
@@ -502,7 +730,9 @@ function sendJobFile(kind) {
     } else if (kind === 'chapter') {
       const n = Number(req.params.n);
       const chapter = job.chapters.find((c) => c.index === n);
-      if (!chapter || !chapter.file) return res.status(404).json({ error: 'Chapter audio not found.' });
+      if (!chapter || !jobs.isSafeChapterFile(chapter.file)) {
+        return res.status(404).json({ error: 'Chapter audio not found.' });
+      }
       file = path.join(jobs.jobDir(job.id), chapter.file);
       downloadName = `${String(chapter.index + 1).padStart(3, '0')} - ${chapter.title}.mp3`;
     }
@@ -532,8 +762,11 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ error: 'Malformed JSON request.' });
   }
   const status = err.status || (err instanceof jobs.JobError ? err.status : 500);
-  const message = status >= 500 ? err.message || 'Something went wrong on the server.' : err.message;
-  if (status >= 500) console.error(err);
+  // Keep local paths, ffmpeg stderr and Python tracebacks in the server log.
+  // A 507 is an explicit capacity refusal whose message is safe to show.
+  const serverFault = status >= 500 && status !== 507;
+  const message = serverFault ? 'Something went wrong on the server.' : scrubPaths(err.message);
+  if (serverFault) console.error(err);
   res.status(status).json({ error: message });
 });
 

@@ -24,7 +24,8 @@ try {
   if (-not (Test-Path (Join-Path $vendor 'ffmpeg.exe'))) {
     Write-Host 'Fetching ffmpeg…'
     $prefix = Join-Path $vendor 'ffmpeg-pkg'
-    & npm install --prefix $prefix @ffmpeg-installer/ffmpeg --no-audit --no-fund --silent
+    # Pinned so the vendored binary cannot drift between builds.
+    & npm install --prefix $prefix '@ffmpeg-installer/ffmpeg@1.1.0' --no-audit --no-fund --silent
     $ffmpeg = Get-ChildItem -Path $prefix -Recurse -Filter ffmpeg.exe |
       Where-Object { $_.DirectoryName -like '*win32-x64*' } |
       Select-Object -First 1
@@ -33,10 +34,18 @@ try {
     Remove-Item $prefix -Recurse -Force
   }
 
-  $python = Join-Path $vendor 'python-3.11.9-amd64.exe'
+  # The NuGet package is a plain zip of a private CPython with pip and venv.
+  # It needs no installer, no registry entries and cannot collide with a
+  # Python the user already has.
+  $python = Join-Path $vendor 'python-3.11.9.nupkg'
+  $pythonSha256 = '9283876D58C017E0E846F95B490DA3BCA0FC0A6EE1134B2870677CFB7EEC3C67'
   if (-not (Test-Path $python)) {
-    Write-Host 'Downloading the Python 3.11 installer…'
-    Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe' -OutFile $python
+    Write-Host 'Downloading the Python 3.11 package…'
+    Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/python/3.11.9' -OutFile $python
+  }
+  $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $python).Hash.ToUpperInvariant()
+  if ($actualSha256 -ne $pythonSha256) {
+    throw "python-3.11.9.nupkg checksum mismatch. Expected $pythonSha256 but got $actualSha256. Delete $python and rebuild."
   }
 
   Write-Host 'Drawing the icon…'

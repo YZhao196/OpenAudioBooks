@@ -65,7 +65,7 @@ $nodeExe = Join-Path $runtime 'node\node.exe'
 $ffmpegExe = Join-Path $runtime 'ffmpeg\ffmpeg.exe'
 $pythonDir = Join-Path $runtime 'python'
 $pythonExe = Join-Path $pythonDir 'python.exe'
-$pythonInstaller = Join-Path $runtime 'python-setup.exe'
+$pythonArchive = Join-Path $runtime 'python.nupkg'
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
 
 Write-Step 'Checking the install folder'
@@ -89,29 +89,31 @@ if ($drive.Free -lt 7GB) {
 
 Write-Step 'Installing the private Python runtime'
 if (-not (Test-Path $pythonExe)) {
-  if (-not (Test-Path $pythonInstaller)) { Stop-Install 'The bundled Python installer is missing. Run the installer again.' }
-  Write-Host '  unpacking Python 3.11 (this takes a minute)…'
-  $arguments = @(
-    '/quiet',
-    'InstallAllUsers=0',
-    "TargetDir=`"$pythonDir`"",
-    'Include_pip=1',
-    'Include_launcher=0',
-    'InstallLauncherAllUsers=0',
-    'AssociateFiles=0',
-    'Shortcuts=0',
-    'PrependPath=0',
-    'Include_test=0',
-    'Include_doc=0',
-    'Include_tcltk=0',
-    'SimpleInstall=1'
-  )
-  $process = Start-Process -FilePath $pythonInstaller -ArgumentList $arguments -WorkingDirectory $root -Wait -PassThru
-  if ($process.ExitCode -ne 0 -and -not (Test-Path $pythonExe)) {
-    Stop-Install "Python setup failed with exit code $($process.ExitCode)."
+  if (-not (Test-Path $pythonArchive)) { Stop-Install 'The bundled Python package is missing. Run the installer again.' }
+  Write-Host '  unpacking Python 3.11…'
+  New-Item -ItemType Directory -Force -Path $pythonDir | Out-Null
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  try {
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($pythonArchive)
+    try {
+      foreach ($entry in $zip.Entries) {
+        if (-not $entry.FullName.StartsWith('tools/')) { continue }
+        $target = Join-Path $pythonDir $entry.FullName.Substring(6)
+        if ($entry.Name -eq '') {
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          continue
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+      }
+    } finally {
+      $zip.Dispose()
+    }
+  } catch {
+    Stop-Install "Could not unpack Python: $($_.Exception.Message)"
   }
 }
-if (-not (Test-Path $pythonExe)) { Stop-Install 'Python could not be installed into the app folder.' }
+if (-not (Test-Path $pythonExe)) { Stop-Install 'Python could not be unpacked into the app folder.' }
 Write-Host "  python $(& $pythonExe -c 'import sys; print(sys.version.split()[0])')"
 
 if ($SkipDependencies) {

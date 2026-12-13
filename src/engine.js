@@ -4,6 +4,7 @@ const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { scrubPaths } = require('./sanitize');
 const { ROOT, pythonCommand } = require('./python');
 
 const SCRIPT = path.join(ROOT, 'tts_service.py');
@@ -40,6 +41,10 @@ function localBuild() {
   }
 }
 
+function isLocalEndpoint() {
+  return config.isLoopbackUrl(ttsUrl());
+}
+
 // The service is spawned through the venv launcher, which starts a second
 // Python process. Kill the whole tree so a stale engine cannot keep serving
 // the port after the launcher exits.
@@ -54,6 +59,81 @@ function killTree(pid) {
   } catch {
     /* already gone */
   }
+}
+
+// Query the full command line for a PID on Windows. CIM is preferred; wmic is
+// a fallback for older hosts. Returns null when the process cannot be
+// inspected, in which case callers must fail closed.
+function windowsCommandLine(pid) {
+  try {
+    const out = execFileSync(
+      'powershell',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10000 }
+    );
+    const text = String(out).trim();
+    if (text) return text;
+  } catch {
+    /* try wmic */
+  }
+  try {
+    const out = execFileSync('wmic', ['process', 'where', `ProcessId=${pid}`, 'get', 'CommandLine', '/value'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+      timeout: 10000
+    });
+    const text = String(out).trim();
+    if (text) return text;
+  } catch {
+    /* fall through */
+  }
+  return null;
+}
+
+// Never kill a PID reported by a remote endpoint. Only a loopback engine that
+// we can identify may be terminated, and only if the PID looks like our
+// Python service. Inspection failures fail closed: we would rather leave a
+// stale engine running than kill an unrelated process.
+function pidLooksLikeEngine(pid) {
+  const value = Number(pid);
+  if (!Number.isInteger(value) || value <= 0 || value === process.pid) return false;
+  try {
+    process.kill(value, 0);
+  } catch {
+    return false;
+  }
+  try {
+    if (process.platform === 'linux') {
+      const cmdline = fs.readFileSync(`/proc/${value}/cmdline`, 'utf8');
+      return cmdline.includes('tts_service.py');
+    }
+    if (process.platform === 'darwin') {
+      const out = execFileSync('ps', ['-p', String(value), '-o', 'command='], {
+        stdio: ['ignore', 'pipe', 'ignore']
+      });
+      return String(out).includes('tts_service.py');
+    }
+    if (process.platform === 'win32') {
+      const cmdline = windowsCommandLine(value);
+      if (!cmdline) return false;
+      return /tts_service\.py/i.test(cmdline);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function killTrustedEngine(pid) {
+  if (!isLocalEndpoint()) return false;
+  if (!pidLooksLikeEngine(pid)) return false;
+  killTree(pid);
+  return true;
 }
 
 async function waitForPortFree(attempts = 20) {
@@ -76,9 +156,19 @@ function appendLog(chunk) {
 
 async function probe() {
   try {
-    const res = await fetch(`${ttsUrl()}/health`, { signal: AbortSignal.timeout(2500) });
+    const headers = isLocalEndpoint() ? { 'x-tts-token': config.TTS_TOKEN } : {};
+    const res = await fetch(`${ttsUrl()}/health`, {
+      headers,
+      signal: AbortSignal.timeout(2500)
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && data && isLocalEndpoint()) {
+      // A leftover engine from an earlier launch presents a different token.
+      // Its PID is only usable because this is a loopback endpoint.
+      return { unauthorized: true, pid: data.pid, build: data.build };
+    }
     if (!res.ok) return null;
-    return await res.json();
+    return data;
   } catch {
     return null;
   }
@@ -104,7 +194,18 @@ async function start() {
   if (starting) return starting;
   starting = (async () => {
     const existing = await probe();
-    if (existing) {
+    if (existing && existing.unauthorized) {
+      if (!killTrustedEngine(existing.pid)) {
+        phase = 'error';
+        message = 'An existing speech engine is using the port but could not be authenticated. Stop it and restart the app.';
+        return current();
+      }
+      if (!(await waitForPortFree())) {
+        phase = 'error';
+        message = 'An old speech engine is still using the engine port. Restart it from Settings.';
+        return current();
+      }
+    } else if (existing) {
       const managed = process.env.KOKORO_AUTOSTART !== '0';
       const sameCode = Number(existing.build) === localBuild() && existing.pid;
       if (!managed || sameCode) {
@@ -113,7 +214,11 @@ async function start() {
       }
       // A leftover engine from an earlier run (or another checkout) is still
       // holding the port. Replace it so the running code matches this one.
-      killTree(existing.pid);
+      if (!killTrustedEngine(existing.pid)) {
+        phase = 'error';
+        message = 'An old speech engine is still using the engine port. Restart it from Settings.';
+        return current();
+      }
       if (!(await waitForPortFree())) {
         phase = 'error';
         message = 'An old speech engine is still using the engine port. Restart it from Settings.';
@@ -133,7 +238,7 @@ async function start() {
     const proc = spawn(pythonCommand(), [SCRIPT, '--port', String(ttsPort())], {
       cwd: ROOT,
       windowsHide: true,
-      env: { ...process.env, PYTHONUNBUFFERED: '1' }
+      env: { ...process.env, PYTHONUNBUFFERED: '1', TTS_SERVICE_TOKEN: config.TTS_TOKEN }
     });
     child = proc;
 
@@ -180,7 +285,12 @@ async function start() {
 }
 
 async function status() {
-  const health = await probe();
+  let health = await probe();
+  if (health && health.unauthorized) {
+    health = null;
+    phase = 'error';
+    message = 'The speech engine rejected this app session. Restart the app to refresh its credentials.';
+  }
   if (health) {
     applyHealth(health);
   } else if (phase === 'ready' || phase === 'loading') {
@@ -206,7 +316,7 @@ function current() {
   return {
     phase,
     message,
-    logs: logs.slice(-12)
+    logs: logs.slice(-12).map(scrubPaths)
   };
 }
 
@@ -226,4 +336,12 @@ function shutdown() {
   killTree(proc.pid);
 }
 
-module.exports = { start, status, restart, shutdown, probe };
+module.exports = {
+  start,
+  status,
+  restart,
+  shutdown,
+  probe,
+  // Exposed for the Round 2 functional probe.
+  _pidLooksLikeEngine: pidLooksLikeEngine
+};

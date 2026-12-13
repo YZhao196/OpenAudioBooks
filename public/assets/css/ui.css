@@ -736,6 +736,7 @@ kbd {
 .sk.w-40 { width: 40%; }
 .sk.w-60 { width: 60%; }
 .sk.w-80 { width: 80%; }
+.sk-gap { margin-top: 10px; }
 @keyframes skShimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
 
 /* --- dialog ----------------------------------------------------------- */

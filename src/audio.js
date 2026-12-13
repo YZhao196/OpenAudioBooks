@@ -2,6 +2,7 @@
 
 const AdmZip = require('adm-zip');
 const { execFile, spawnSync } = require('child_process');
+const { scrubPaths } = require('./sanitize');
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 let ffmpegOk;
@@ -183,7 +184,7 @@ function encodeMp3(wavPath, mp3Path) {
       ['-y', '-v', 'error', '-i', wavPath, '-codec:a', 'libmp3lame', '-b:a', '96k', mp3Path],
       { windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
       (error, _stdout, stderr) => {
-        if (error) reject(new Error((stderr || '').trim() || error.message));
+        if (error) reject(new Error(scrubPaths((stderr || '').trim() || error.message)));
         else resolve();
       }
     );
@@ -206,7 +207,7 @@ function encodePcmToMp3(pcmPath, mp3Path, sampleRate, channels) {
       ],
       { windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
       (error, _stdout, stderr) => {
-        if (error) reject(new Error((stderr || '').trim() || error.message));
+        if (error) reject(new Error(scrubPaths((stderr || '').trim() || error.message)));
         else resolve();
       }
     );

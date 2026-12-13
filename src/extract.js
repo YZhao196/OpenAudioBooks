@@ -2,6 +2,7 @@
 
 const AdmZip = require('adm-zip');
 const mammoth = require('mammoth');
+const zlib = require('zlib');
 const path = require('path').posix;
 const pathNative = require('path');
 const fs = require('fs');
@@ -143,20 +144,127 @@ function resolveZipPath(baseDir, href) {
   return joined.replace(/^\/+/, '').replace(/^\.\//, '');
 }
 
-function extractEpub(buffer, fallbackTitle) {
-  const zip = new AdmZip(buffer);
+/* --------------------------------------------------- archive safety limits */
+
+const ZIP_LIMITS = {
+  maxEntries: 5000,
+  maxTotalBytes: 128 * 1024 * 1024,
+  maxEntryBytes: 64 * 1024 * 1024,
+  maxRatio: 500
+};
+
+function sizeLimitError(message) {
+  const error = new Error(
+    message || `This book is too large. The limit is ${Math.round(MAX_CHARS / 1000)}k characters.`
+  );
+  error.status = 413;
+  return error;
+}
+
+function zipBombError() {
+  const error = new Error('This archive is too large or expands too much to be read safely.');
+  error.status = 413;
+  return error;
+}
+
+function assertChapterChars(chapters) {
+  let total = 0;
+  for (const chapter of chapters) {
+    total += String((chapter && chapter.text) || '').length;
+    if (total > MAX_CHARS) throw sizeLimitError();
+  }
+}
+
+function zipNumber(value) {
+  const number = parseInt(String(value == null ? '' : value), 10);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+// Decompress a single entry with a hard output cap, so a ZIP bomb cannot
+// expand into memory even if its declared sizes lie.
+function readZipEntry(entry, budget) {
+  // adm-zip exposes the central header's numeric compression method (0
+  // stored, 8 deflated); anything else is unsupported here.
+  const method = Number(entry.header && entry.header.method);
+  const compressed = entry.getCompressedData();
+  let data;
+  if (method === 0) {
+    data = compressed;
+  } else if (method === 8) {
+    const cap = Math.min(ZIP_LIMITS.maxEntryBytes, Math.max(1, budget.remaining));
+    try {
+      data = zlib.inflateRawSync(compressed, { maxOutputLength: cap });
+    } catch {
+      throw zipBombError();
+    }
+  } else {
+    throw zipBombError();
+  }
+  if (data.length > ZIP_LIMITS.maxEntryBytes || data.length > budget.remaining) {
+    throw zipBombError();
+  }
+  budget.remaining -= data.length;
+  return data;
+}
+
+function openZipGuarded(buffer) {
+  let zip;
+  try {
+    zip = new AdmZip(buffer);
+  } catch {
+    throw zipBombError();
+  }
   const entries = zip.getEntries();
+  if (entries.length > ZIP_LIMITS.maxEntries) throw zipBombError();
+  let declared = 0;
+  let compressed = 0;
+  for (const entry of entries) {
+    if (entry.isDirectory) continue;
+    const size = zipNumber(entry.header && entry.header.size);
+    const compressedSize = zipNumber(entry.header && entry.header.compressedSize);
+    if (size > ZIP_LIMITS.maxEntryBytes) throw zipBombError();
+    declared += size;
+    compressed += compressedSize;
+    if (declared > ZIP_LIMITS.maxTotalBytes) throw zipBombError();
+  }
+  if (declared > 0 && (compressed === 0 || declared / compressed > ZIP_LIMITS.maxRatio)) {
+    throw zipBombError();
+  }
+  const budget = { remaining: ZIP_LIMITS.maxTotalBytes };
+  return {
+    zip,
+    entries,
+    readEntry(entry) {
+      return readZipEntry(entry, budget);
+    },
+    readText(entry) {
+      try {
+        return readZipEntry(entry, budget).toString('utf8');
+      } catch (error) {
+        if (error.status) throw error;
+        return null;
+      }
+    },
+    // Used before handing a buffer to a third-party unzipper (mammoth).
+    validateAll() {
+      const scratch = { remaining: ZIP_LIMITS.maxTotalBytes };
+      for (const entry of entries) {
+        if (!entry.isDirectory) readZipEntry(entry, scratch);
+      }
+    }
+  };
+}
+
+function extractEpub(buffer, fallbackTitle) {
+  const reader = openZipGuarded(buffer);
+  const entries = reader.entries;
   const byLower = new Map(entries.map((e) => [e.entryName.toLowerCase(), e]));
 
   const read = (name) => {
     if (!name) return null;
-    const entry = zip.getEntry(name) || byLower.get(String(name).toLowerCase());
+    const entry = reader.zip.getEntry(name) || byLower.get(String(name).toLowerCase());
     if (!entry) return null;
-    try {
-      return entry.getData().toString('utf8');
-    } catch {
-      return null;
-    }
+    return reader.readText(entry);
   };
 
   const container = read('META-INF/container.xml');
@@ -238,13 +346,17 @@ function extractEpub(buffer, fallbackTitle) {
   }
 
   const chapters = [];
+  let extractedChars = 0;
   spine.forEach((item, index) => {
     if (/(^|\/)(nav|toc|cover|titlepage)\.[^/]+$/i.test(item.zipPath)) return;
     const html = read(item.zipPath);
     if (!html) return;
+    if (html.length > MAX_CHARS * 4) throw sizeLimitError();
 
     const fullText = htmlToText(html);
     if (!fullText || fullText.length < 20) return;
+    extractedChars += fullText.length;
+    if (extractedChars > MAX_CHARS) throw sizeLimitError();
 
     const tocTitle = toc.get(item.zipPath.toLowerCase());
     let docTitle = '';
@@ -976,7 +1088,9 @@ async function openPdfDocument(buffer) {
   return pdfjs.getDocument({
     data: new Uint8Array(buffer),
     disableWorker: true,
-    verbosity: 0
+    verbosity: 0,
+    // CVE-2024-4367: never compile Type-3 glyphs with new Function().
+    isEvalSupported: false
   }).promise;
 }
 
@@ -1059,10 +1173,14 @@ async function extractPdf(buffer, fallbackTitle) {
   try {
     document = await openPdfDocument(buffer);
     pages = [];
+    let extractedChars = 0;
     for (let n = 1; n <= document.numPages; n += 1) {
       const page = await document.getPage(n);
       const content = await page.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: true });
-      pages.push(pdfPageText(content.items || []));
+      const pageResult = pdfPageText(content.items || []);
+      extractedChars += pageResult.text.length;
+      if (extractedChars > MAX_CHARS) throw sizeLimitError();
+      pages.push(pageResult);
       page.cleanup();
     }
     info = (await document.getMetadata().catch(() => null))?.info || {};
@@ -1071,6 +1189,7 @@ async function extractPdf(buffer, fallbackTitle) {
     if (error?.name === 'PasswordException') {
       throw new Error('This PDF is password-protected. Remove the password and upload it again.');
     }
+    if (error && error.status) throw error;
     throw new Error('This PDF could not be read. It may be damaged or in an unsupported format.');
   } finally {
     try {
@@ -1198,12 +1317,12 @@ async function extractPdf(buffer, fallbackTitle) {
 
 /* ------------------------------------------------------------------ docx */
 
-function docxTitle(buffer) {
+function docxTitle(reader) {
   try {
-    const zip = new AdmZip(buffer);
-    const core = zip.getEntry('docProps/core.xml');
+    const core = reader.zip.getEntry('docProps/core.xml');
     if (!core) return '';
-    const xml = core.getData().toString('utf8');
+    const xml = reader.readText(core);
+    if (!xml) return '';
     const match = xml.match(/<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/i);
     return match ? cleanHeading(htmlToText(match[1])) : '';
   } catch {
@@ -1212,14 +1331,19 @@ function docxTitle(buffer) {
 }
 
 async function extractDocx(buffer, fallbackTitle) {
+  // Inflate every entry once under our caps before mammoth's own unzip runs.
+  const reader = openZipGuarded(buffer);
+  reader.validateAll();
+
   const result = await mammoth.convertToHtml({ buffer });
   const html = result.value || '';
   if (!htmlToText(html)) throw new Error('No readable text was found in this DOCX file.');
 
   let chapters = splitHtmlByHeadings(html);
   if (!chapters) chapters = [{ title: fallbackTitle, text: htmlToText(html) }];
+  assertChapterChars(chapters);
 
-  return { title: docxTitle(buffer) || fallbackTitle, format: 'DOCX', chapters };
+  return { title: docxTitle(reader) || fallbackTitle, format: 'DOCX', chapters };
 }
 
 /* ------------------------------------------------------------- txt / md */
@@ -1334,25 +1458,21 @@ function extractHtml(buffer, fallbackTitle) {
 
 /* ------------------------------------------------------------------ odt */
 
-function zipText(zip, name) {
+function zipText(reader, name) {
   const wanted = name.toLowerCase();
-  const entries = zip.getEntries();
+  const entries = reader.entries;
   const entry =
     entries.find((item) => item.entryName.toLowerCase() === wanted) ||
     entries.find((item) => item.entryName.toLowerCase().endsWith(`/${wanted}`));
   if (!entry) return null;
-  try {
-    return entry.getData().toString('utf8');
-  } catch {
-    return null;
-  }
+  return reader.readText(entry);
 }
 
 function extractOdt(buffer, fallbackTitle) {
-  const zip = new AdmZip(buffer);
-  const content = zipText(zip, 'content.xml');
+  const reader = openZipGuarded(buffer);
+  const content = zipText(reader, 'content.xml');
   if (!content) throw new Error('This ODT file is missing its content.xml.');
-  const meta = zipText(zip, 'meta.xml') || '';
+  const meta = zipText(reader, 'meta.xml') || '';
   const metaTitle = meta.match(/<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/i);
   const title = metaTitle ? cleanHeading(htmlToText(metaTitle[1])) : fallbackTitle;
 
@@ -1369,6 +1489,7 @@ function extractOdt(buffer, fallbackTitle) {
 
   let chapters = splitHtmlByHeadings(xml);
   if (!chapters) chapters = [{ title, text: htmlToText(xml) }];
+  assertChapterChars(chapters);
   return { title, format: 'ODT', chapters };
 }
 
@@ -1456,13 +1577,16 @@ function extractRtf(buffer, fallbackTitle) {
 /* ----------------------------------------------------------------- fb2 */
 
 function extractFb2(buffer, fallbackTitle) {
-  const xml = decodeTextFile(buffer).replace(/<binary\b[\s\S]*?<\/binary>/gi, ' ');
+  const decoded = decodeTextFile(buffer);
+  if (decoded.length > MAX_CHARS * 4) throw sizeLimitError();
+  const xml = decoded.replace(/<binary\b[\s\S]*?<\/binary>/gi, ' ');
   const titleMatch = xml.match(/<book-title\b[^>]*>([\s\S]*?)<\/book-title>/i);
   const bookTitle = titleMatch ? cleanHeading(htmlToText(titleMatch[1])) : '';
   const bodyMatch = xml.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   const body = bodyMatch ? bodyMatch[1] : xml;
 
   const chapters = [];
+  let extractedChars = 0;
   const stack = [{ text: '', title: '' }];
   let inTitle = false;
   let titleText = '';
@@ -1481,6 +1605,8 @@ function extractFb2(buffer, fallbackTitle) {
           const section = stack.pop();
           const text = tidy(section.text);
           if (text.length > 19) {
+            extractedChars += text.length;
+            if (extractedChars > MAX_CHARS) throw sizeLimitError();
             chapters.push({ title: section.title || `Section ${chapters.length + 1}`, text });
           }
         }
@@ -1518,7 +1644,10 @@ function extractFb2(buffer, fallbackTitle) {
 
   if (!chapters.length) {
     const text = tidy(htmlToText(body));
-    if (text) chapters.push({ title: bookTitle || fallbackTitle, text });
+    if (text) {
+      if (text.length > MAX_CHARS) throw sizeLimitError();
+      chapters.push({ title: bookTitle || fallbackTitle, text });
+    }
   }
   return { title: bookTitle || fallbackTitle, format: 'FB2', chapters };
 }
@@ -1691,8 +1820,61 @@ function buildBook(raw, filename) {
   };
 }
 
+function assertBookSignature(buffer, ext) {
+  const bad = () => {
+    const error = new Error(
+      'The file contents do not match its extension. Upload a valid EPUB, AZW3/MOBI, PDF, DOCX, ODT, RTF, HTML, FB2, TXT or Markdown file.'
+    );
+    error.status = 400;
+    return error;
+  };
+  const head = buffer.subarray(0, 1024);
+  const starts = (signature) =>
+    buffer.length >= signature.length &&
+    buffer.subarray(0, signature.length).toString('latin1') === signature;
+  const zipMagic = starts('PK\x03\x04') || starts('PK\x05\x06') || starts('PK\x07\x08');
+
+  if (ext === 'pdf') {
+    if (head.indexOf(Buffer.from('%PDF-')) === -1) throw bad();
+    return;
+  }
+  if (ext === 'epub' || ext === 'docx' || ext === 'odt') {
+    if (!zipMagic) throw bad();
+    return;
+  }
+  if (['azw3', 'azw', 'mobi', 'prc', 'pdb'].includes(ext)) {
+    const kind = buffer.length >= 68 ? buffer.subarray(60, 68).toString('latin1') : '';
+    if (!/^(BOOKMOBI|TEXtREAd)/.test(kind)) throw bad();
+    return;
+  }
+  if (ext === 'fb2') {
+    let text = head.toString('utf8');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    text = text.trimStart();
+    if (!/^<\?xml/i.test(text) && !/^<fictionbook/i.test(text)) throw bad();
+    return;
+  }
+  if (ext === 'rtf') {
+    if (!/^\s*\{\\rtf/i.test(head.toString('latin1'))) throw bad();
+    return;
+  }
+  if (['txt', 'text', 'md', 'markdown', 'html', 'htm', 'xhtml'].includes(ext)) {
+    // UTF-16 text legitimately contains NUL bytes; everything else should not
+    // look like a binary payload with a text extension.
+    const utf16 =
+      (buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff);
+    if (!utf16 && buffer.subarray(0, 4096).includes(0)) throw bad();
+  }
+}
+
 async function extractBook(buffer, filename) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) {
+    const error = new Error('No file was received.');
+    error.status = 400;
+    throw error;
+  }
   const ext = (filename.match(/\.([^.]+)$/) || [, ''])[1].toLowerCase();
+  assertBookSignature(buffer, ext);
   const fallbackTitle =
     filename
       .replace(/\.[^.]+$/, '')

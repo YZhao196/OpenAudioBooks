@@ -1,6 +1,6 @@
 {
   "name": "audiobook-reader",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Upload a book, get an audiobook back — read locally by Kokoro-82M.",
   "scripts": {
@@ -11,7 +11,7 @@
     "adm-zip": "^0.5.16",
     "express": "^4.21.2",
     "mammoth": "^1.9.0",
-    "pdfjs-dist": "^3.11.174",
+    "pdfjs-dist": "3.11.174",
     "word-list": "^4.1.0"
   }
 }

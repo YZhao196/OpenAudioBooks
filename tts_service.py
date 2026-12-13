@@ -7,6 +7,7 @@ audiobook and the word-seek timeline.
 """
 
 import argparse
+import hmac
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import uuid
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 warnings.filterwarnings("ignore")
 for _logger in (
@@ -34,6 +36,100 @@ SAMPLE_RATE = 24000
 ROOT = Path(__file__).resolve().parent
 TMP_DIR = ROOT / "data" / "tts-tmp"
 TMP_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _load_token():
+    """Shared secret from the Node client (per launch), or the file it writes."""
+    token = (os.environ.get("TTS_SERVICE_TOKEN") or "").strip()
+    if token:
+        return token
+    try:
+        return (ROOT / "data" / "tts-token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+TOKEN = _load_token()
+# Running unauthenticated must be an explicit development choice, never the
+# silent default when no token happens to exist.
+ALLOW_NO_TOKEN = (os.environ.get("TTS_ALLOW_NO_TOKEN") or "").strip() == "1"
+MAX_BODY_BYTES = 2 * 1024 * 1024
+RATE_LIMIT = 120
+RATE_WINDOW = 60.0
+
+_rate_lock = threading.Lock()
+_rate_times = []
+_synth_slots = threading.BoundedSemaphore(1)
+
+
+def _host_is_loopback(value):
+    """Strictly parse a Host authority. Userinfo, bracket mismatches, junk
+    after the port and invalid ports all fail closed."""
+    if not value:
+        return False
+    raw = str(value).strip()
+    if not raw or "@" in raw:
+        return False
+    try:
+        parts = urlsplit("//" + raw)
+    except ValueError:
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
+    if parts.path or parts.query or parts.fragment:
+        return False
+    netloc = parts.netloc
+    if netloc.startswith("["):
+        end = netloc.find("]")
+        if end == -1:
+            return False
+        rest = netloc[end + 1 :]
+        if rest and (not rest.startswith(":") or not rest[1:].isdigit()):
+            return False
+    else:
+        if "[" in netloc or "]" in netloc:
+            return False
+        if ":" in netloc:
+            _host, _, port = netloc.rpartition(":")
+            if not port.isdigit():
+                return False
+    try:
+        parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _token_configured_or_exit():
+    """Refuse to start unauthenticated unless the developer opted in."""
+    if TOKEN:
+        return
+    if ALLOW_NO_TOKEN:
+        print(
+            "[kokoro] warning: no token configured; unauthenticated mode was explicitly "
+            "enabled with TTS_ALLOW_NO_TOKEN=1 (development only).",
+            flush=True,
+        )
+        return
+    print(
+        "[kokoro] error: no shared token configured. Start the app (it creates one) or set "
+        "TTS_SERVICE_TOKEN. For an unauthenticated development run, set TTS_ALLOW_NO_TOKEN=1.",
+        flush=True,
+    )
+    raise SystemExit(2)
+
+
+def _rate_allowed():
+    now = time.time()
+    with _rate_lock:
+        cutoff = now - RATE_WINDOW
+        while _rate_times and _rate_times[0] < cutoff:
+            _rate_times.pop(0)
+        if len(_rate_times) >= RATE_LIMIT:
+            return False
+        _rate_times.append(now)
+        return True
 
 # id, name, gender, locale, locale name, lang_code, grade
 VOICE_ROWS = [
@@ -546,6 +642,7 @@ def synthesize(text, voice_id, speed, align=True):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "KokoroService/1.0"
+    timeout = 120  # seconds; bounds slow/stalled local clients
 
     def log_message(self, fmt, *args):
         # Keep the Node log useful without printing every health poll.
@@ -561,8 +658,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _require_host(self):
+        # Same DNS-rebinding defence as the Node app: only loopback Hosts.
+        if not _host_is_loopback(self.headers.get("Host")):
+            self.send_json(403, {"error": "Forbidden host."})
+            return False
+        return True
+
+    def _require_token(self, expose_pid=False):
+        if not TOKEN:
+            # Fail closed. main() refuses to start without a token unless the
+            # developer explicitly set TTS_ALLOW_NO_TOKEN=1.
+            return ALLOW_NO_TOKEN
+        provided = self.headers.get("X-TTS-Token", "")
+        if hmac.compare_digest(str(provided), str(TOKEN)):
+            return True
+        payload = {"error": "Unauthorized."}
+        if expose_pid:
+            # Only reachable from a loopback Host; a cross-origin page cannot
+            # read the body, so this is safe and lets Node replace a stale
+            # engine from an earlier launch.
+            payload["pid"] = os.getpid()
+            payload["build"] = int(os.path.getmtime(__file__) * 1000)
+        self.send_json(401, payload)
+        return False
+
     def do_GET(self):
+        if not self._require_host():
+            return
         if self.path == "/health":
+            if not self._require_token(expose_pid=True):
+                return
             info = _torch_info()
             self.send_json(
                 200,
@@ -584,6 +710,8 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/voices":
+            if not self._require_token():
+                return
             provider = "directml" if piper_has_directml() else "cpu"
             available = [
                 {**voice, "provider": provider} if voice.get("engine") == "piper" else voice
@@ -595,13 +723,27 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "Not found."})
 
     def do_POST(self):
+        if not self._require_host():
+            return
         if self.path != "/synthesize":
             self.send_json(404, {"error": "Not found."})
             return
+        if not self._require_token():
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0:
-                raise ValueError("Empty request.")
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY_BYTES:
+            self.send_json(413, {"error": "Request body is empty or too large."})
+            return
+        if not _rate_allowed():
+            self.send_json(429, {"error": "Too many requests."})
+            return
+        if not _synth_slots.acquire(blocking=False):
+            self.send_json(429, {"error": "The speech engine is busy. Try again shortly."})
+            return
+        try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if _state["error"]:
                 raise RuntimeError(_state["error"])
@@ -613,9 +755,15 @@ class Handler(BaseHTTPRequestHandler):
                 bool(payload.get("align", True)),
             )
             self.send_json(200, result)
-        except Exception as exc:
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+        except RuntimeError as exc:
+            self.send_json(500, {"error": _hint(str(exc))})
+        except Exception:
             traceback.print_exc()
-            self.send_json(500, {"error": _hint(f"{type(exc).__name__}: {exc}")})
+            self.send_json(500, {"error": "The speech engine could not synthesize this text."})
+        finally:
+            _synth_slots.release()
 
 
 def main():
@@ -626,6 +774,7 @@ def main():
     args = parser.parse_args()
 
     global _kokoro_device
+    _token_configured_or_exit()
     _kokoro_device = detect_kokoro_device()
     print(f"[kokoro] device: {_kokoro_device}", flush=True)
     sweep_temp_files()
