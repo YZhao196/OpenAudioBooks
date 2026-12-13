@@ -19,6 +19,10 @@ try {
 
   Write-Host 'Vendoring the Node runtime…'
   $node = (Get-Command node).Source
+  $nodeVersion = (& $node -v).TrimStart('v')
+  if ([int]($nodeVersion.Split('.')[0]) -lt 20) {
+    throw "Node 20 or newer is required to build (pdfjs-dist 4.x needs it); found $nodeVersion."
+  }
   Copy-Item $node (Join-Path $vendor 'node\node.exe') -Force
 
   if (-not (Test-Path (Join-Path $vendor 'ffmpeg.exe'))) {

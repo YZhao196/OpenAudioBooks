@@ -1,0 +1,4 @@
+# Auto-generated DirectML overlay for install.ps1 (Windows x64).
+# Install after removing the CPU onnxruntime package:
+#   pip install --require-hashes --no-deps -r requirements-tts-directml.txt
+onnxruntime-directml==1.24.4 --hash=sha256:96642a787e5a6f33bf043521c0f06eb1eb663f6b830e5862a2026d03f9c90543

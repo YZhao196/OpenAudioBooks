@@ -479,17 +479,19 @@ app.post('/api/voices/preview', async (req, res, next) => {
   }
 });
 
-app.get('/vendor/pdf.js', (req, res, next) => {
-  res.sendFile(path.join(PDFJS_BUILD, 'pdf.js'), (error) => {
-    if (error && !res.headersSent) next(error);
-  });
-});
+// pdfjs-dist 4.x is ESM-only. Serve the module builds with an explicit
+// JavaScript MIME type so browsers instantiate them as modules.
+function sendPdfJsModule(name) {
+  return (req, res, next) => {
+    res.set('Content-Type', 'text/javascript; charset=utf-8');
+    res.sendFile(path.join(PDFJS_BUILD, name), (error) => {
+      if (error && !res.headersSent) next(error);
+    });
+  };
+}
 
-app.get('/vendor/pdf.worker.js', (req, res, next) => {
-  res.sendFile(path.join(PDFJS_BUILD, 'pdf.worker.js'), (error) => {
-    if (error && !res.headersSent) next(error);
-  });
-});
+app.get('/vendor/pdf.mjs', sendPdfJsModule('pdf.mjs'));
+app.get('/vendor/pdf.worker.mjs', sendPdfJsModule('pdf.worker.mjs'));
 
 // Only ebook-shaped bodies are buffered. Combined with the origin check, this
 // stops arbitrary cross-site "simple request" uploads.

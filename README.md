@@ -11,8 +11,8 @@ and components (copied into `public/assets/css`).
 
 ## Requirements
 
-- Node 18+
-- Python 3.10–3.12
+- Node 20+ (pdfjs-dist 4.x requires it)
+- Python 3.11 on Windows (the installer bundles 3.11.9); on Apple Silicon macOS 14+, Python 3.11 or 3.12
 - ffmpeg on `PATH` (encodes the final book and chapter files to MP3)
 
 Kokoro runs on CPU. The first synthesis downloads the 82M model (about 330 MB)
@@ -24,7 +24,7 @@ only downloaded voices appear in the app. On Windows, install
 with a CPU fallback:
 
 ```powershell
-.\.venv\Scripts\pip install onnxruntime-directml
+.\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-tts-directml.txt
 ```
 
 ## Setup
@@ -57,9 +57,12 @@ Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, drag
 `install-mac.command`. If Gatekeeper blocks it, right-click → Open.
 
 The script offers to install Node, ffmpeg and Python 3.11 with Homebrew when
-they are missing, then installs the speech packages, downloads the voices and
-creates `~/Applications/OpenAudioBooks.app`. Kokoro uses the Metal (MPS) GPU
-when available; Piper voices run on the CPU (there is no DirectML on macOS).
+they are missing, then installs the speech packages from the pinned
+`requirements-tts-mac.txt`, downloads the voices and creates
+`~/Applications/OpenAudioBooks.app`. The pinned torch/torchaudio/onnxruntime
+releases publish macOS 14+ arm64 wheels, so use Python 3.11 or 3.12 on Apple
+Silicon. Kokoro uses the Metal (MPS) GPU when available; Piper voices run on
+the CPU (there is no DirectML on macOS).
 
 `installer/build-mac.sh` builds the DMG on a Mac, and
 `.github/workflows/release.yml` builds and attaches it automatically when a
@@ -71,15 +74,18 @@ release is published.
 npm install
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\pip install "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts
+.\.venv\Scripts\python -m pip install --require-hashes -r requirements-tts.txt
+.\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-tts-directml.txt
 .\.venv\Scripts\python -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir data/piper
 npm start
 ```
 
+`requirements-tts.txt` is a hash lock for Windows x64 and CPython 3.11.
 `install.ps1` performs the same dependency steps in one go, which is useful
 after pulling a new version. On macOS the equivalent steps use
-`python3 -m venv .venv` and `.venv/bin/python`, or you can run
-`./install-mac.command`.
+`python3 -m venv .venv`, `.venv/bin/python -m pip install -r requirements-tts-mac.txt`
+(that file is pinned but hash-free because wheel hashes are platform-specific),
+or you can run `./install-mac.command`.
 
 Open <http://127.0.0.1:4173>. The app starts `tts_service.py` with the project
 venv automatically. The engine panel shows **Loading model** while it warms up,

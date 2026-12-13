@@ -70,7 +70,21 @@ if [ ! -x .venv/bin/python ]; then
   "$PYTHON" -m venv .venv || { echo "Could not create .venv"; exit 1; }
 fi
 .venv/bin/python -m pip install --upgrade pip --quiet
-.venv/bin/python -m pip install --retries 5 --timeout 60 "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts \
+
+REQUIREMENTS="$PWD/requirements-tts-mac.txt"
+if [ ! -f "$REQUIREMENTS" ]; then
+  echo "The pinned requirements file is missing ($REQUIREMENTS)."
+  exit 1
+fi
+
+# The pinned torch/torchaudio/onnxruntime releases publish macOS 14+ arm64
+# wheels only. Warn early on configurations they cannot satisfy.
+if [ "$(uname -m)" != "arm64" ] || [ "$("$PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "3.10" ]; then
+  echo "Warning: the pinned speech wheels require Apple Silicon and Python 3.11+ (macOS 14+)."
+  echo "If installation fails, use python@3.11 on an Apple Silicon Mac."
+fi
+
+.venv/bin/python -m pip install --retries 5 --timeout 60 -r "$REQUIREMENTS" \
   || { echo "Installing the speech packages failed."; exit 1; }
 
 echo

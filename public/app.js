@@ -768,17 +768,53 @@
     updateChapterStates(state.job && state.jobBookId === book.bookId ? state.job : null);
   }
 
+  // pdf.js 4.x is loaded as an ES module by pdf-boot.js. Wait for it rather
+  // than assuming the global exists when a preview is first opened.
+  let pdfJsReady = null;
+  function waitForPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!pdfJsReady) {
+      pdfJsReady = new Promise((resolve, reject) => {
+        const timer = window.setTimeout(
+          () => reject(new Error('Page previews are unavailable in this browser.')),
+          15000
+        );
+        window.addEventListener(
+          'pdfjs-ready',
+          () => {
+            window.clearTimeout(timer);
+            resolve(window.pdfjsLib);
+          },
+          { once: true }
+        );
+        window.addEventListener(
+          'pdfjs-error',
+          (event) => {
+            window.clearTimeout(timer);
+            reject(event?.detail || new Error('Page previews are unavailable in this browser.'));
+          },
+          { once: true }
+        );
+      }).catch((error) => {
+        pdfJsReady = null;
+        throw error;
+      });
+    }
+    return pdfJsReady;
+  }
+
   function pdfDocument(bookId) {
-    if (!window.pdfjsLib) return Promise.reject(new Error('Page previews are unavailable in this browser.'));
     if (!pdfDocuments.has(bookId)) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.js';
-      const loading = window.pdfjsLib
-        .getDocument({
-          url: `/api/books/${encodeURIComponent(bookId)}/file`,
-          // CVE-2024-4367: never compile Type-3 glyphs with new Function().
-          isEvalSupported: false
+      const loading = waitForPdfJs()
+        .then((pdfjsLib) => {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.mjs';
+          return pdfjsLib.getDocument({
+            url: `/api/books/${encodeURIComponent(bookId)}/file`,
+            // CVE-2024-4367: never compile Type-3 glyphs with new Function().
+            isEvalSupported: false
+          }).promise;
         })
-        .promise.catch((error) => {
+        .catch((error) => {
           pdfDocuments.delete(bookId);
           throw error;
         });

@@ -80,9 +80,14 @@ if (-not (Test-Path (Join-Path $root 'node_modules\express'))) {
   }
 }
 
+$nodeVersion = (& $nodeExe -v).TrimStart('v')
+if ([int]($nodeVersion.Split('.')[0]) -lt 20) {
+  Stop-Install "Node 20 or newer is required (found $nodeVersion). Reinstall with a current build."
+}
+
 $drive = (Get-Item $root).PSDrive
 $freeGb = [math]::Round($drive.Free / 1GB, 1)
-Write-Host "  node $(& $nodeExe -v), ffmpeg present, ${freeGb} GB free"
+Write-Host "  node $nodeVersion, ffmpeg present, ${freeGb} GB free"
 if ($drive.Free -lt 7GB) {
   Stop-Install "At least 7 GB of free disk space is needed (${freeGb} GB available)."
 }
@@ -132,16 +137,23 @@ Write-Step 'Installing pip'
 Invoke-WithRetry 'pip upgrade' { & $venvPython -m pip install --upgrade pip --quiet }
 
 Write-Step 'Installing the speech packages (about 1 GB)'
+$requirements = Join-Path $root 'requirements-tts.txt'
+$directmlRequirements = Join-Path $root 'requirements-tts-directml.txt'
+if (-not (Test-Path $requirements)) { Stop-Install "The pinned requirements file is missing ($requirements). Run the installer again." }
+if (-not (Test-Path $directmlRequirements)) { Stop-Install "The DirectML requirements file is missing ($directmlRequirements). Run the installer again." }
 Invoke-WithRetry 'speech packages' {
-  & $venvPython -m pip install --retries 5 --timeout 60 "kokoro>=0.9.4" soundfile torchaudio mobi piper-tts
+  & $venvPython -m pip install --require-hashes --retries 5 --timeout 60 -r $requirements
 }
 
 Write-Step 'Enabling GPU support for the fast voices'
 & $venvPython -m pip uninstall -y onnxruntime --quiet | Out-Null
-& $venvPython -m pip install --retries 5 --timeout 60 onnxruntime-directml --quiet
+& $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $directmlRequirements --quiet
 if ($LASTEXITCODE -ne 0) {
   Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
-  & $venvPython -m pip install --retries 5 --timeout 60 onnxruntime --quiet
+  # onnxruntime 1.32.0 is already pinned in requirements-tts.txt; reinstall
+  # just that wheel with its recorded hash.
+  & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 `
+    "onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72" --quiet
 }
 
 Write-Step 'Downloading the Piper voices (about 300 MB)'

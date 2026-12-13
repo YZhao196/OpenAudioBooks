@@ -1083,11 +1083,23 @@ function cleanPdfChapters(chapters) {
   });
 }
 
+// pdfjs-dist 4.x is ESM-only. Load the legacy ESM build once and cache it for
+// the lifetime of the process.
+let pdfjsModule = null;
+function loadPdfJs() {
+  if (!pdfjsModule) {
+    pdfjsModule = import('pdfjs-dist/legacy/build/pdf.mjs').catch((error) => {
+      pdfjsModule = null;
+      throw error;
+    });
+  }
+  return pdfjsModule;
+}
+
 async function openPdfDocument(buffer) {
-  const pdfjs = require('pdfjs-dist/build/pdf.js');
+  const pdfjs = await loadPdfJs();
   return pdfjs.getDocument({
     data: new Uint8Array(buffer),
-    disableWorker: true,
     verbosity: 0,
     // CVE-2024-4367: never compile Type-3 glyphs with new Function().
     isEvalSupported: false
