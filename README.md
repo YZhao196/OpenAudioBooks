@@ -6,6 +6,11 @@ and returned as one continuous full-book MP3 plus a ZIP of chapter files. The
 manuscript is one continuous document; click any word to play from that point.
 Nothing is uploaded to a service and there is no API key or quota.
 
+On Windows it runs as a desktop program: the setup installs **OpenAudioBooks**
+with its own window, custom title bar (minimise, maximise, close), taskbar icon
+and Start-menu shortcut — no browser and no address to remember. Running from
+source still starts a local server you open at <http://127.0.0.1:4173>.
+
 The interface is built on the YZ Design System's **Programs · Desktop** tokens
 and components (copied into `public/assets/css`).
 
@@ -14,6 +19,9 @@ and components (copied into `public/assets/css`).
 - Node 20+ (pdfjs-dist 4.x requires it)
 - Python 3.11 on Windows (the installer bundles 3.11.9); on Apple Silicon macOS 14+, Python 3.11 or 3.12
 - ffmpeg on `PATH` (encodes the final book and chapter files to MP3)
+
+The Windows and macOS installers bundle Node, Python and ffmpeg, so these are
+only needed when running from source.
 
 Kokoro runs on CPU. The first synthesis downloads the 82M model (about 330 MB)
 and the chosen voice. English books also use a Wav2Vec2 forced aligner (about
@@ -35,8 +43,8 @@ Piper use an AMD/Intel/NVIDIA GPU automatically, with a CPU fallback:
 Download `OpenAudioBooks-<version>-setup.exe` from the
 [releases page](https://github.com/YZhao196/OpenAudioBooks/releases) and run
 it. Nothing needs to be installed first: the setup ships its own copies of
-Node, ffmpeg and the Python 3.11 installer, and installs Python privately into
-the app folder rather than system-wide.
+Electron, ffmpeg and a private Python runtime, and installs Python into the app
+folder rather than system-wide.
 
 Setup adds the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`, then installs
 the speech packages (~1 GB). The Piper voices are downloaded from the app the
@@ -52,23 +60,29 @@ To build the installer yourself, run
 the runtimes into `installer\vendor` (git-ignored) and writes
 `dist\OpenAudioBooks-<version>-setup.exe`.
 
-### macOS
+### macOS (Apple Silicon, macOS 14+)
 
-Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, drag
-`OpenAudioBooks` out of the disk image, then double-click
-`install-mac.command`. If Gatekeeper blocks it, right-click → Open.
+Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, open it,
+and drag `OpenAudioBooks` into Applications. Nothing else needs to be
+installed first: the app contains its own Python, ffmpeg and the Electron
+runtime.
 
-The script offers to install Node, ffmpeg and Python 3.11 with Homebrew when
-they are missing, installs the speech packages from the pinned
-`requirements-tts-mac.txt`, and creates `~/Applications/OpenAudioBooks.app`.
-Fast voices download from the app when you first pick one. The pinned
-torch/torchaudio/onnxruntime releases publish macOS 14+ arm64 wheels, so use
-Python 3.11 or 3.12 on Apple Silicon. Kokoro uses the Metal (MPS) GPU when
-available; Piper voices run on the CPU (there is no DirectML on macOS).
+The first launch unpacks that Python and installs the speech packages
+(~1.3 GB), showing progress in a setup window. Fast voices download from the
+app when you first pick one. Books and generated audio live in
+`~/Library/Application Support/OpenAudioBooks` and survive app updates.
 
-`installer/build-mac.sh` builds the DMG on a Mac, and
-`.github/workflows/release.yml` builds and attaches it automatically when a
-release is published.
+The build is not notarized: macOS blocks the first launch, so right-click the
+app and choose **Open** (or allow it under System Settings → Privacy &
+Security). The pinned torch/torchaudio/onnxruntime releases publish macOS 14+
+arm64 wheels, so the app is Apple Silicon only. Kokoro uses the Metal (MPS)
+GPU when available; Piper voices run on the CPU (there is no DirectML on
+macOS).
+
+`installer/build-mac.sh` builds the DMG on a Mac (or run `npm run build:mac`),
+and `.github/workflows/release.yml` builds and attaches it automatically when
+a release is published. It caches the Electron app, ffmpeg and the pinned
+python-build-standalone archive in `installer/vendor` (git-ignored).
 
 ### From source
 
@@ -86,8 +100,9 @@ npm start
 `install.ps1` performs the same dependency steps in one go, which is useful
 after pulling a new version. On macOS the equivalent steps use
 `python3 -m venv .venv`, `.venv/bin/python -m pip install -r requirements-tts-mac.txt`
-(that file is pinned but hash-free because wheel hashes are platform-specific),
-or you can run `./install-mac.command`.
+(that file is pinned but hash-free because wheel hashes are platform-specific).
+`./install-mac.command` still installs a source checkout with Homebrew; the
+DMG is the self-contained alternative.
 
 Open <http://127.0.0.1:4173>. The app starts `tts_service.py` with the project
 venv automatically. The engine panel shows **Loading model** while it warms up,

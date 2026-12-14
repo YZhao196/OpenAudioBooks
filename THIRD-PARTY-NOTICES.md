@@ -10,7 +10,8 @@ requirements for the combined distribution.
 
 | Component | License | Source |
 |---|---|---|
-| Node.js runtime (`node.exe`) | MIT | https://github.com/nodejs/node |
+| Electron / Chromium (desktop shell) | MIT; Chromium under BSD-style licenses | https://github.com/electron/electron |
+| Node.js (inside Electron) | MIT | https://github.com/nodejs/node |
 | ffmpeg (GPL build, N-92722) | GPL-3.0-or-later | https://ffmpeg.org/download.html · build: https://github.com/ffmpeg/ffmpeg |
 | CPython 3.11.9 (NuGet package) | PSF-2.0 | https://www.python.org/downloads/ |
 | express | MIT | https://github.com/expressjs/express |

@@ -20,12 +20,12 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install production dependencies
-        run: npm ci --omit=dev
+      - name: Install dependencies
+        run: npm ci
 
       - name: Build the DMG
         run: |
-          chmod +x start.command install-mac.command installer/build-mac.sh
+          chmod +x installer/build-mac.sh installer/mac/setup-mac.sh
           ./installer/build-mac.sh
 
       - name: Attach the DMG to the release

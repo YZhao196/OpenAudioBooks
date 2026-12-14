@@ -807,3 +807,48 @@ body.has-lightbox { overflow: hidden; }
 }
 
 .voice-download .hint { margin: 0 0 8px; }
+
+/* --- desktop window chrome --------------------------------------------
+   Follows the YZ Design System titlebar: a 36 px drag row on
+   var(--bg-soft), and 46 px controls on a full-height hit area. Close
+   inverts to the foreground instead of turning red. */
+body.is-desktop .topbar {
+  height: 36px;
+  padding-left: 12px;
+  background: var(--bg-soft);
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+body.is-desktop .topbar button,
+body.is-desktop .topbar a,
+body.is-desktop .topbar input,
+body.is-desktop .topbar select {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+body.is-desktop.is-mac .topbar { padding-left: 84px; }
+
+.tb-controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.win-ctl {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.win-ctl:hover { background: var(--hover); color: var(--fg); }
+.win-ctl.is-close:hover { background: var(--fg); color: var(--bg); }
+.win-ctl:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.win-ctl .ico { width: 14px; height: 14px; stroke-width: 1.5; }
+@media (max-width: 760px) { .win-ctl { width: 38px; } }

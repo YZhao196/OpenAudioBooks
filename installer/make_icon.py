@@ -1,11 +1,29 @@
 """Draws the application icon: a dark rounded tile with an open book and an
-amber waveform rule. Pure standard library so it can run anywhere."""
+amber waveform rule. Pure standard library so it can run anywhere.
+
+Writes app.ico for Windows and app.icns for macOS."""
 
 import struct
 import zlib
 from pathlib import Path
 
-SIZES = [256, 128, 64, 48, 32, 16]
+ICO_SIZES = [256, 128, 64, 48, 32, 16]
+
+# ICNS element type -> pixel size. The @2x types reuse the same PNGs.
+ICNS_TYPES = [
+    (b'icp4', 16),
+    (b'icp5', 32),
+    (b'icp6', 64),
+    (b'ic07', 128),
+    (b'ic08', 256),
+    (b'ic09', 512),
+    (b'ic10', 1024),
+    (b'ic11', 32),
+    (b'ic12', 64),
+    (b'ic13', 256),
+    (b'ic14', 512),
+]
+
 BG = (17, 17, 19, 255)
 PAGE = (241, 239, 233, 255)
 RULE = (232, 179, 74, 255)
@@ -81,8 +99,8 @@ def png_bytes(canvas):
     )
 
 
-def main():
-    images = [(size, png_bytes(draw(size))) for size in SIZES]
+def write_ico(pngs):
+    images = [(size, pngs[size]) for size in ICO_SIZES]
     header = struct.pack('<HHH', 0, 1, len(images))
     offset = 6 + 16 * len(images)
     entries = b''
@@ -95,6 +113,22 @@ def main():
     out = Path(__file__).with_name('app.ico')
     out.write_bytes(header + entries + payload)
     print(f'wrote {out} ({out.stat().st_size} bytes)')
+
+
+def write_icns(pngs):
+    elements = b''
+    for tag, size in ICNS_TYPES:
+        data = pngs[size]
+        elements += tag + struct.pack('>I', len(data) + 8) + data
+    out = Path(__file__).with_name('app.icns')
+    out.write_bytes(b'icns' + struct.pack('>I', len(elements) + 8) + elements)
+    print(f'wrote {out} ({out.stat().st_size} bytes)')
+
+
+def main():
+    pngs = {size: png_bytes(draw(size)) for size in sorted(set(ICO_SIZES + [s for _, s in ICNS_TYPES]))}
+    write_ico(pngs)
+    write_icns(pngs)
 
 
 if __name__ == '__main__':

@@ -38,41 +38,44 @@ ExtraDiskSpaceRequired=7000000000
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "models"; Description: "Download the speech models now (optional, about 700 MB, makes the first audiobook start immediately)"; GroupDescription: "Speech models:"
+Name: "models"; Description: "Download the speech models now (optional, about 700 MB, makes the first audiobook start immediately)"; GroupDescription: "Speech models:"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules\*,.venv\*,data\*,.git\*,.github\*,.claude\*,__pycache__\*,dist\*,installer\*,tests\*,*.log,.env"
+Source: "..\*"; DestDir: "{app}\runtime\electron\resources\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules,.venv,data,.git,.github,.claude,__pycache__,dist,installer,tests,*.log,.env"
 ; pdfjs 4 keeps Node text extraction in legacy/ and the browser build in build/;
 ; only the bundled viewer, type definitions and source maps are unused.
 ; @napi-rs/canvas is pdfjs's optional Node renderer; the app renders pages in
 ; the browser and only extracts text in Node, so it is not bundled.
-Source: "..\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "@napi-rs\*,pdfjs-dist\image_decoders\*,pdfjs-dist\types\*,pdfjs-dist\web\*,pdfjs-dist\build\*.map,pdfjs-dist\legacy\build\*.map,pdfjs-dist\*.map"
-Source: "vendor\node\node.exe"; DestDir: "{app}\runtime\node"; Flags: ignoreversion
-Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\ffmpeg"; Flags: ignoreversion
+Source: "..\node_modules\*"; DestDir: "{app}\runtime\electron\resources\app\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "@napi-rs,electron,@electron,pdfjs-dist\image_decoders,pdfjs-dist\types,pdfjs-dist\web,pdfjs-dist\build\*.map,pdfjs-dist\legacy\build\*.map,pdfjs-dist\*.map"
+Source: "vendor\electron\*"; DestDir: "{app}\runtime\electron"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\electron\resources\app\runtime\ffmpeg"; Flags: ignoreversion
 Source: "vendor\python-3.11.9.nupkg"; DestDir: "{app}\runtime"; DestName: "python.nupkg"; Flags: ignoreversion
+Source: "..\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "app.ico"; DestDir: "{app}\runtime\electron\resources\app"; Flags: ignoreversion
 
 [InstallDelete]
 Type: files; Name: "{app}\runtime\python-setup.exe"
+Type: filesandordirs; Name: "{app}\runtime\node"
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "Start the local audiobook reader"
-Name: "{group}\Open data folder"; Filename: "{app}\data"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\runtime\electron\electron.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "OpenAudioBooks"
+Name: "{group}\Open data folder"; Filename: "{userappdata}\OpenAudioBooks\data"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\runtime\electron\electron.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\start.cmd"; Description: "Start {#MyAppName}"; Flags: postinstall nowait shellexec skipifsilent
+Filename: "{app}\runtime\electron\electron.exe"; Description: "Start {#MyAppName}"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function InitializeSetup(): Boolean;
 begin
   Result := True;
-  MsgBox(
-    'OpenAudioBooks includes its own copies of Node, ffmpeg and Python, so nothing else needs to be installed first.' + #13#10#13#10 +
-    'Setup then downloads about 1.3 GB of speech packages and voices, plus 700 MB of models if you keep that option ticked. It needs an internet connection and a few minutes.',
-    mbInformation, MB_OK);
+  SuppressibleMsgBox(
+    'OpenAudioBooks includes its own copies of Electron, ffmpeg and Python, so nothing else needs to be installed first.' + #13#10#13#10 +
+    'Setup then downloads about 1 GB of speech packages and needs an internet connection. The speech models and fast voices download from the app later, unless you tick the optional pre-download.',
+    mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -85,6 +88,8 @@ begin
     Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\install.ps1') + '"';
     if WizardIsTaskSelected('models') then
       Params := Params + ' -PreDownloadModels';
+    if ExpandConstant('{param:skipdeps|}') = '1' then
+      Params := Params + ' -SkipDependencies';
 
     WizardForm.StatusLabel.Caption := 'Installing Python and the speech packages. This can take several minutes…';
     if not Exec('powershell.exe', Params, ExpandConstant('{app}'), SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
@@ -102,11 +107,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    if DirExists(ExpandConstant('{app}\data')) then
+    if DirExists(ExpandConstant('{userappdata}\OpenAudioBooks\data')) then
     begin
-      if MsgBox('Also delete your uploaded books, generated audiobooks and settings?',
-        mbConfirmation, MB_YESNO) = IDYES then
-        DelTree(ExpandConstant('{app}\data'), True, True, True);
+      if SuppressibleMsgBox('Also delete your uploaded books, generated audiobooks and settings?',
+        mbConfirmation, MB_YESNO, IDNO) = IDYES then
+        DelTree(ExpandConstant('{userappdata}\OpenAudioBooks\data'), True, True, True);
     end;
   end;
 end;

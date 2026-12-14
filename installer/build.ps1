@@ -15,15 +15,20 @@ $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
 
 Push-Location $root
 try {
-  New-Item -ItemType Directory -Force -Path (Join-Path $vendor 'node') | Out-Null
-
-  Write-Host 'Vendoring the Node runtime…'
-  $node = (Get-Command node).Source
-  $nodeVersion = (& $node -v).TrimStart('v')
-  if ([int]($nodeVersion.Split('.')[0]) -lt 20) {
-    throw "Node 20 or newer is required to build (pdfjs-dist 4.x needs it); found $nodeVersion."
+  Write-Host 'Vendoring the Electron runtime…'
+  $electronDist = Join-Path $root 'node_modules\electron\dist'
+  if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) {
+    Write-Host '  downloading the Electron binary…'
+    & node (Join-Path $root 'node_modules\electron\install.js')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download Electron. Run npm install and try again.' }
   }
-  Copy-Item $node (Join-Path $vendor 'node\node.exe') -Force
+  if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) { throw 'electron.exe was not found in node_modules\electron\dist.' }
+  $electronVersion = (Get-Content (Join-Path $root 'node_modules\electron\package.json') -Raw | ConvertFrom-Json).version
+  Write-Host "  electron $electronVersion"
+  $electronVendor = Join-Path $vendor 'electron'
+  if (Test-Path $electronVendor) { Remove-Item $electronVendor -Recurse -Force }
+  robocopy $electronDist $electronVendor /E /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "Copying the Electron runtime failed (robocopy $LASTEXITCODE)." }
 
   if (-not (Test-Path (Join-Path $vendor 'ffmpeg.exe'))) {
     Write-Host 'Fetching ffmpeg…'

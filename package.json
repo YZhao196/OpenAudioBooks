@@ -1,11 +1,14 @@
 {
   "name": "audiobook-reader",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "description": "Upload a book, get an audiobook back — read locally by Kokoro-82M.",
+  "main": "electron/main.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "desktop": "electron .",
+    "build:mac": "bash installer/build-mac.sh"
   },
   "engines": {
     "node": ">=20"
@@ -17,5 +20,8 @@
     "pdfjs-dist": "4.10.38",
     "word-list": "^4.1.0"
   },
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
 }

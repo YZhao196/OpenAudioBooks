@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Set up OpenAudioBooks</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0b;
+    --panel: #141416;
+    --line: #2a2a2e;
+    --text: #f1efe9;
+    --muted: #9a9892;
+    --accent: #e8b34a;
+    --danger: #e06c5f;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 28px 30px 22px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header { display: flex; align-items: center; gap: 14px; }
+  .mark {
+    width: 44px; height: 44px; flex: none; border-radius: 11px;
+    background: #111113; border: 1px solid var(--line);
+    display: grid; place-items: center;
+  }
+  h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+  .intro { margin: 0; color: var(--muted); max-width: 62ch; }
+  .intro strong { color: var(--text); font-weight: 550; }
+  .bar {
+    height: 3px; border-radius: 3px; overflow: hidden; background: #1c1c1f;
+  }
+  .bar span {
+    display: block; height: 100%; width: 34%; border-radius: 3px;
+    background: var(--accent);
+    animation: slide 1.5s ease-in-out infinite;
+  }
+  .bar.done span { width: 100%; animation: none; }
+  .bar.failed span { display: none; }
+  @keyframes slide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(310%); }
+  }
+  pre {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 14px 16px;
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #c9c7c1;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  footer { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+  .status { color: var(--muted); flex: 1; }
+  .status[data-state="failed"] { color: var(--danger); }
+  .status[data-state="done"] { color: var(--accent); }
+  button {
+    font: inherit;
+    padding: 7px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: #1c1c1f;
+    color: var(--text);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #171204; font-weight: 600; }
+  button:hover { filter: brightness(1.1); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="mark" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 256 256">
+        <rect x="8" y="8" width="240" height="240" rx="52" fill="#111113"/>
+        <rect x="50" y="78" width="72" height="94" rx="10" fill="#f1efe9"/>
+        <rect x="134" y="78" width="72" height="94" rx="10" fill="#f1efe9"/>
+        <rect x="122" y="78" width="12" height="94" rx="4" fill="#111113"/>
+        <rect x="72" y="204" width="16" height="18" rx="8" fill="#e8b34a"/>
+        <rect x="96" y="195" width="16" height="27" rx="8" fill="#e8b34a"/>
+        <rect x="120" y="186" width="16" height="36" rx="8" fill="#e8b34a"/>
+        <rect x="144" y="195" width="16" height="27" rx="8" fill="#e8b34a"/>
+        <rect x="168" y="204" width="16" height="18" rx="8" fill="#e8b34a"/>
+      </svg>
+    </div>
+    <div>
+      <h1>Setting up OpenAudioBooks</h1>
+    </div>
+  </header>
+
+  <p class="intro">
+    The speech engine is installed once on first launch. It downloads
+    <strong>about 1.3&nbsp;GB</strong> of packages, so keep this window open and
+    stay connected. Books and audio are stored in your Application Support folder.
+  </p>
+
+  <div class="bar" id="bar" role="progressbar" aria-label="Setup progress"><span></span></div>
+  <pre id="log" aria-live="polite">Preparing…</pre>
+
+  <footer>
+    <div class="status" id="status" data-state="running">Starting…</div>
+    <button type="button" id="retry" class="primary" hidden>Retry</button>
+    <button type="button" id="quit" hidden>Quit</button>
+  </footer>
+
+<script>
+  const log = document.getElementById('log');
+  const bar = document.getElementById('bar');
+  const status = document.getElementById('status');
+  const retry = document.getElementById('retry');
+  const quit = document.getElementById('quit');
+  let lines = 0;
+
+  window.setup.onLog((line) => {
+    if (lines === 0 && log.textContent === 'Preparing…') log.textContent = '';
+    log.textContent += line + '\n';
+    // Keep memory bounded on verbose pip output.
+    if (++lines > 600) {
+      log.textContent = log.textContent.split('\n').slice(-400).join('\n');
+      lines = 400;
+    }
+    log.scrollTop = log.scrollHeight;
+  });
+
+  window.setup.onState((state, detail) => {
+    bar.className = 'bar' + (state === 'done' ? ' done' : state === 'failed' ? ' failed' : '');
+    status.dataset.state = state;
+    if (state === 'running') {
+      status.textContent = 'Installing. This can take several minutes…';
+      retry.hidden = true;
+      quit.hidden = true;
+    } else if (state === 'done') {
+      status.textContent = 'Setup complete. Starting OpenAudioBooks…';
+    } else {
+      status.textContent = detail || 'Setup did not finish.';
+      retry.hidden = false;
+      quit.hidden = false;
+    }
+  });
+
+  retry.addEventListener('click', () => window.setup.retry());
+  quit.addEventListener('click', () => window.setup.quit());
+</script>
+</body>
+</html>

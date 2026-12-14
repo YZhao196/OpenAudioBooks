@@ -297,6 +297,44 @@
     }
   }
 
+  /* ------------------------------------------------------- desktop shell */
+
+  const MAXIMIZE_ICON = '<rect x="5" y="5" width="14" height="14" rx="1"/>';
+  const RESTORE_ICON =
+    '<rect x="4" y="8" width="11" height="11" rx="1"/><path d="M8 8V5h11v11h-3"/>';
+
+  function initDesktopShell() {
+    const desktop = window.desktop;
+    if (!desktop) return;
+    document.body.classList.add('is-desktop');
+    if (desktop.platform === 'darwin') {
+      document.body.classList.add('is-mac');
+      return;
+    }
+
+    const controls = $('#window-controls');
+    if (!controls) return;
+    controls.hidden = false;
+    $('#win-min').addEventListener('click', () => desktop.minimize());
+    $('#win-max').addEventListener('click', () => desktop.toggleMaximize());
+    $('#win-close').addEventListener('click', () => desktop.close());
+
+    const topbar = document.querySelector('.topbar');
+    topbar?.addEventListener('dblclick', (event) => {
+      if (event.target.closest('button, a, input, select, textarea')) return;
+      desktop.toggleMaximize();
+    });
+
+    const maxButton = $('#win-max');
+    const maxIcon = $('#win-max-icon');
+    desktop.onMaximizeChange((maximized) => {
+      if (!maxButton || !maxIcon) return;
+      maxButton.setAttribute('aria-label', maximized ? 'Restore' : 'Maximise');
+      maxButton.title = maximized ? 'Restore' : 'Maximise';
+      maxIcon.innerHTML = maximized ? RESTORE_ICON : MAXIMIZE_ICON;
+    });
+  }
+
   /* ---------------------------------------------------------------- views */
 
   const CRUMBS = { new: 'New audiobook', library: 'Library', settings: 'Settings' };
@@ -3018,6 +3056,7 @@
 
   async function init() {
     bind();
+    initDesktopShell();
     applyReaderPreferences();
 
     applyTheme(localStorage.getItem('ab.theme') || 'dark');

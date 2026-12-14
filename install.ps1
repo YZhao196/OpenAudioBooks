@@ -61,33 +61,48 @@ Write-Host "OpenAudioBooks setup" -ForegroundColor Green
 Write-Host "Folder: $root"
 
 $runtime = Join-Path $root 'runtime'
-$nodeExe = Join-Path $runtime 'node\node.exe'
-$ffmpegExe = Join-Path $runtime 'ffmpeg\ffmpeg.exe'
+$electronExe = Join-Path $runtime 'electron\electron.exe'
 $pythonDir = Join-Path $runtime 'python'
 $pythonExe = Join-Path $pythonDir 'python.exe'
 $pythonArchive = Join-Path $runtime 'python.nupkg'
-$venvPython = Join-Path $root '.venv\Scripts\python.exe'
+$appRoot = Join-Path $root 'runtime\electron\resources\app'
+# When run from a source checkout there is no packaged app folder.
+if (-not (Test-Path (Join-Path $appRoot 'package.json'))) { $appRoot = $root }
+$ffmpegExe = Join-Path $appRoot 'runtime\ffmpeg\ffmpeg.exe'
+$venvPython = Join-Path $appRoot '.venv\Scripts\python.exe'
 
 Write-Step 'Checking the install folder'
-if (-not (Test-Path $nodeExe)) { Stop-Install "The bundled Node runtime is missing ($nodeExe). Run the installer again." }
+if (-not (Test-Path $electronExe)) { Stop-Install "The bundled Electron runtime is missing ($electronExe). Run the installer again." }
 if (-not (Test-Path $ffmpegExe)) { Stop-Install "The bundled ffmpeg is missing ($ffmpegExe). Run the installer again." }
-if (-not (Test-Path (Join-Path $root 'node_modules\express'))) {
+if (-not (Test-Path (Join-Path $appRoot 'node_modules\express'))) {
   if (Get-Command npm -ErrorAction SilentlyContinue) {
     Write-Host '  node_modules is missing; installing with the system npm…' -ForegroundColor Yellow
-    Invoke-WithRetry 'npm install' { & npm install --omit=dev --no-audit --no-fund } 2
+    Invoke-WithRetry 'npm install' { & npm install --prefix "$appRoot" --omit=dev --no-audit --no-fund } 2
   } else {
     Stop-Install 'The bundled Node packages are missing. Run the installer again.'
   }
 }
 
-$nodeVersion = (& $nodeExe -v).TrimStart('v')
-if ([int]($nodeVersion.Split('.')[0]) -lt 20) {
-  Stop-Install "Node 20 or newer is required (found $nodeVersion). Reinstall with a current build."
+function Invoke-ElectronNode([string[]]$arguments) {
+  $env:ELECTRON_RUN_AS_NODE = '1'
+  try {
+    $out = Join-Path $env:TEMP 'openaudiobooks-node-out.log'
+    $err = Join-Path $env:TEMP 'openaudiobooks-node-err.log'
+    $process = Start-Process -FilePath $electronExe -ArgumentList $arguments -WorkingDirectory $appRoot `
+      -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    return $process.ExitCode
+  } finally {
+    Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+  }
+}
+
+if ((Invoke-ElectronNode @('-e', '0')) -ne 0) {
+  Stop-Install 'The bundled Electron runtime could not run. Reinstall with a current build.'
 }
 
 $drive = (Get-Item $root).PSDrive
 $freeGb = [math]::Round($drive.Free / 1GB, 1)
-Write-Host "  node $nodeVersion, ffmpeg present, ${freeGb} GB free"
+Write-Host "  electron runtime ok, ffmpeg present, ${freeGb} GB free"
 if ($drive.Free -lt 7GB) {
   Stop-Install "At least 7 GB of free disk space is needed (${freeGb} GB available)."
 }
@@ -129,7 +144,7 @@ if ($SkipDependencies) {
 
 if (-not (Test-Path $venvPython)) {
   Write-Step 'Creating the virtual environment'
-  & $pythonExe -m venv (Join-Path $root '.venv')
+  & $pythonExe -m venv (Join-Path $appRoot '.venv')
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) { Stop-Install 'Could not create the virtual environment.' }
 }
 
@@ -137,8 +152,8 @@ Write-Step 'Installing pip'
 Invoke-WithRetry 'pip upgrade' { & $venvPython -m pip install --upgrade pip --quiet }
 
 Write-Step 'Installing the speech packages (about 1 GB)'
-$requirements = Join-Path $root 'requirements-tts.txt'
-$directmlRequirements = Join-Path $root 'requirements-tts-directml.txt'
+$requirements = Join-Path $appRoot 'requirements-tts.txt'
+$directmlRequirements = Join-Path $appRoot 'requirements-tts-directml.txt'
 if (-not (Test-Path $requirements)) { Stop-Install "The pinned requirements file is missing ($requirements). Run the installer again." }
 if (-not (Test-Path $directmlRequirements)) { Stop-Install "The DirectML requirements file is missing ($directmlRequirements). Run the installer again." }
 Invoke-WithRetry 'speech packages' {
@@ -180,8 +195,9 @@ Write-Step 'Verifying the installation'
 if ($LASTEXITCODE -ne 0) { Stop-Install 'The speech packages did not import correctly. See install.log.' }
 & $ffmpegExe -version | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Install 'The bundled ffmpeg did not start.' }
-& $nodeExe -e "require('express'); console.log('node packages ok')"
-if ($LASTEXITCODE -ne 0) { Stop-Install 'The bundled Node packages did not load.' }
+if ((Invoke-ElectronNode @('-e', "require('express')")) -ne 0) {
+  Stop-Install 'The bundled Node packages did not load.'
+}
 
 Write-Step 'Finishing'
 Write-Host 'OpenAudioBooks is ready. Start it from the Start menu, or run start.cmd.' -ForegroundColor Green

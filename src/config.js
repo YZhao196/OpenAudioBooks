@@ -5,7 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+// The packaged macOS app cannot write inside its signed bundle, so Electron
+// points this at ~/Library/Application Support/OpenAudioBooks/data.
+const DATA_DIR = process.env.OPEN_AUDIOBOOKS_DATA
+  ? path.resolve(process.env.OPEN_AUDIOBOOKS_DATA)
+  : path.join(__dirname, '..', 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const ENV_FILE = path.join(__dirname, '..', '.env');
 
