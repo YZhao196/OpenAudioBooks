@@ -709,15 +709,20 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
             return
-        if self.path == "/voices":
+        if self.path.startswith("/voices"):
             if not self._require_token():
                 return
+            include_all = "all=1" in self.path
             provider = "directml" if piper_has_directml() else "cpu"
-            available = [
-                {**voice, "provider": provider} if voice.get("engine") == "piper" else voice
-                for voice in VOICES
-                if voice.get("engine") != "piper" or voice.get("downloaded")
-            ]
+            available = []
+            for voice in VOICES:
+                if voice.get("engine") != "piper":
+                    available.append(voice)
+                    continue
+                downloaded = (ROOT / "data" / "piper" / f"{voice['model']}.onnx").exists()
+                if not downloaded and not include_all:
+                    continue
+                available.append({**voice, "downloaded": downloaded, "provider": provider})
             self.send_json(200, {"voices": available, "model": MODEL_ID, "sampleRate": SAMPLE_RATE})
             return
         self.send_json(404, {"error": "Not found."})

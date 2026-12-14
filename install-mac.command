@@ -88,13 +88,7 @@ fi
   || { echo "Installing the speech packages failed."; exit 1; }
 
 echo
-echo "== Downloading the Piper voices (about 300 MB)"
-mkdir -p data/piper
-.venv/bin/python -m piper.download_voices \
-  en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium \
-  en_GB-alan-medium en_US-ryan-high en_US-lessac-medium \
-  --data-dir data/piper \
-  || echo "Voice download failed; the app will retry when you pick a voice."
+echo "Fast voices are downloaded from the app when you first select one."
 
 echo
 echo "== Creating the app shortcut"

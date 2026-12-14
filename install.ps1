@@ -146,22 +146,23 @@ Invoke-WithRetry 'speech packages' {
 }
 
 Write-Step 'Enabling GPU support for the fast voices'
-& $venvPython -m pip uninstall -y onnxruntime --quiet | Out-Null
-& $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $directmlRequirements --quiet
-if ($LASTEXITCODE -ne 0) {
-  Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
-  # onnxruntime 1.32.0 is already pinned in requirements-tts.txt; reinstall
-  # just that wheel with its recorded hash.
-  & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 `
-    "onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72" --quiet
+$gpu = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -and $_.Name -notmatch 'Basic Display|Remote|Virtual' } |
+  Select-Object -First 1
+if (-not $gpu) {
+  Write-Host '  No DirectML-capable GPU found; keeping the CPU runtime.'
+} else {
+  & $venvPython -m pip uninstall -y onnxruntime --quiet | Out-Null
+  & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $directmlRequirements --quiet
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
+    # onnxruntime 1.32.0 is already pinned in requirements-tts.txt; reinstall
+    # just that wheel with its recorded hash.
+    & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 `
+      "onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72" --quiet
+  }
 }
-
-Write-Step 'Downloading the Piper voices (about 300 MB)'
-$voiceDir = Join-Path $root 'data\piper'
-New-Item -ItemType Directory -Force -Path $voiceDir | Out-Null
-Invoke-WithRetry 'voice download' {
-  & $venvPython -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir $voiceDir
-} 2
+Write-Host '  Fast voices are downloaded from the app when you first pick one.'
 
 if ($PreDownloadModels) {
   Write-Step 'Downloading the Kokoro model (about 330 MB)'

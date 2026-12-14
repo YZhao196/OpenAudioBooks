@@ -805,3 +805,5 @@ body.has-lightbox { overflow: hidden; }
 @media (max-width: 620px) {
   .update-pop { left: 12px; right: 12px; width: auto; bottom: 12px; }
 }
+
+.voice-download .hint { margin: 0 0 8px; }

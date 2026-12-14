@@ -39,10 +39,10 @@ function containedTtsFile(value) {
   return resolved;
 }
 
-async function voices() {
+async function voices({ all = false } = {}) {
   let res;
   try {
-    res = await fetch(`${serviceUrl()}/voices`, {
+    res = await fetch(`${serviceUrl()}/voices${all ? '?all=1' : ''}`, {
       headers: authHeaders(),
       signal: AbortSignal.timeout(10000)
     });

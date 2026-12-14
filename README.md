@@ -18,10 +18,11 @@ and components (copied into `public/assets/css`).
 Kokoro runs on CPU. The first synthesis downloads the 82M model (about 330 MB)
 and the chosen voice. English books also use a Wav2Vec2 forced aligner (about
 360 MB) to place every word precisely; both models are cached after first use.
-The optional Piper voices are small ONNX models run through `onnxruntime`;
-only downloaded voices appear in the app. On Windows, install
-`onnxruntime-directml` to let Piper use an AMD/Intel/NVIDIA GPU automatically,
-with a CPU fallback:
+The optional Piper voices are small ONNX models run through `onnxruntime`.
+They are not bundled: selecting **Piper High** or **Piper Medium** offers a
+one-click download (about 225–250 MB) the first time, and only downloaded
+voices appear in the picker. On Windows, install `onnxruntime-directml` to let
+Piper use an AMD/Intel/NVIDIA GPU automatically, with a CPU fallback:
 
 ```powershell
 .\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-tts-directml.txt
@@ -38,11 +39,12 @@ Node, ffmpeg and the Python 3.11 installer, and installs Python privately into
 the app folder rather than system-wide.
 
 Setup adds the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`, then installs
-the speech packages (~1 GB), the Piper voices (~300 MB) and, unless you untick
-it, the Kokoro and aligner models (~700 MB) so the first audiobook starts
-immediately. It creates Start-menu and optional desktop shortcuts, verifies
-that every component imports, and keeps your `data` folder when you upgrade.
-Uninstalling asks whether to delete your books.
+the speech packages (~1 GB). The Piper voices are downloaded from the app the
+first time you select a fast model, and the Kokoro and aligner models (~700 MB)
+are only pre-downloaded if you tick that option, so a default install downloads
+nothing beyond the packages. It creates Start-menu and optional desktop
+shortcuts, verifies that every component imports, and keeps your `data` folder
+when you upgrade. Uninstalling asks whether to delete your books.
 
 To build the installer yourself, run
 `powershell -ExecutionPolicy Bypass -File installer\build.ps1` with
@@ -57,12 +59,12 @@ Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, drag
 `install-mac.command`. If Gatekeeper blocks it, right-click → Open.
 
 The script offers to install Node, ffmpeg and Python 3.11 with Homebrew when
-they are missing, then installs the speech packages from the pinned
-`requirements-tts-mac.txt`, downloads the voices and creates
-`~/Applications/OpenAudioBooks.app`. The pinned torch/torchaudio/onnxruntime
-releases publish macOS 14+ arm64 wheels, so use Python 3.11 or 3.12 on Apple
-Silicon. Kokoro uses the Metal (MPS) GPU when available; Piper voices run on
-the CPU (there is no DirectML on macOS).
+they are missing, installs the speech packages from the pinned
+`requirements-tts-mac.txt`, and creates `~/Applications/OpenAudioBooks.app`.
+Fast voices download from the app when you first pick one. The pinned
+torch/torchaudio/onnxruntime releases publish macOS 14+ arm64 wheels, so use
+Python 3.11 or 3.12 on Apple Silicon. Kokoro uses the Metal (MPS) GPU when
+available; Piper voices run on the CPU (there is no DirectML on macOS).
 
 `installer/build-mac.sh` builds the DMG on a Mac, and
 `.github/workflows/release.yml` builds and attaches it automatically when a
@@ -124,9 +126,12 @@ Upload `samples/the-lantern-at-low-tide.txt` to try the flow.
   use Piper ONNX voices, which run roughly ten times faster on CPU and use
   DirectML automatically when available. Cori (British) and Ryan (American)
   are the 22 kHz **High** models; Northern, Alba, Alan and Lessac are the
-  smaller medium models. Keep speeds near 1.0–1.2× for the most natural
-  pacing. **Preview** speaks a short sample in the selected voice; samples are
-  preloaded, and the last model and voice are restored on the next visit.
+  smaller medium models. Fast voices are downloaded on demand: choosing a fast
+  model with nothing installed offers a one-click download instead of
+  bundling all six in the installer. Keep speeds near 1.0–1.2× for the most
+  natural pacing. **Preview** speaks a short sample in the selected voice;
+  samples are preloaded, and the last model and voice are restored on the next
+  visit.
 - **Settings suite:** engine status/restart/logs, processing chunk size and
   alignment, job retention, reading theme/font/width/auto-scroll/resume,
   storage usage and cleanup, and build/about details. The Library also has
@@ -196,6 +201,11 @@ corner with a link to the release; dismissing it remembers that version. Set
 are ignored silently.
 
 ## Licence
+
+OpenAudioBooks is free software under the **GNU General Public License v3.0 or
+later** (see `LICENSE`), because it distributes GPL components: piper-tts,
+phonemizer, espeak-ng and a GPL ffmpeg build. Component licenses, sources and
+the Piper voice model terms are listed in `THIRD-PARTY-NOTICES.md`.
 
 Kokoro-82M and its voice packs are Apache-2.0. Respect the copyright of the
 books you convert.

@@ -80,6 +80,7 @@
     voices: FALLBACK_VOICES,
     voicesLive: false,
     model: 'kokoro',
+    voiceDownloading: false,
     book: null,
     selected: new Set(),
     job: null,
@@ -689,6 +690,37 @@
     if (activeLocale) els.voiceLocale.value = activeLocale;
     fillVoicesForLocale(activeLocale, savedVoice);
     prefetchVoicePreviews(activeLocale);
+    updateVoiceDownload();
+  }
+
+  function updateVoiceDownload() {
+    if (!els.voiceDownload) return;
+    els.voiceDownloadBtn.disabled = Boolean(state.voiceDownloading);
+    els.voiceDownloadBtn.textContent = state.voiceDownloading ? 'Downloading…' : 'Download voices';
+    const piperModel = state.model === 'piper-high' || state.model === 'piper-medium';
+    const show = piperModel && voicesForModel().length === 0;
+    els.voiceDownload.hidden = !show;
+    if (!show) return;
+    const high = state.model === 'piper-high';
+    els.voiceDownloadNote.textContent = high
+      ? 'No Piper High voices are installed yet. Download Cori and Ryan, about 225 MB.'
+      : 'No Piper Medium voices are installed yet. Download four voices, about 250 MB.';
+  }
+
+  async function downloadVoices() {
+    if (state.voiceDownloading) return;
+    state.voiceDownloading = true;
+    updateVoiceDownload();
+    try {
+      await api('/api/voices/download', { method: 'POST', body: { group: state.model } });
+      toast('Voices downloaded', 'The fast voices are ready to use.', 'done');
+      await loadVoices(true);
+    } catch (error) {
+      toast('Could not download voices', error.message, 'block');
+    } finally {
+      state.voiceDownloading = false;
+      updateVoiceDownload();
+    }
   }
 
   function fillVoicesForLocale(locale, preferred) {
@@ -1192,6 +1224,7 @@
     const disabled =
       !state.book ||
       !state.selected.size ||
+      !els.voiceName?.value ||
       state.uploading ||
       sameBookActive ||
       !ready ||
@@ -2498,6 +2531,9 @@
       selectAll: $('#select-all'),
       selectAllBtn: $('#select-all-btn'),
       voiceModel: $('#voice-model'),
+      voiceDownload: $('#voice-download'),
+      voiceDownloadNote: $('#voice-download-note'),
+      voiceDownloadBtn: $('#voice-download-btn'),
       modelHint: $('#model-hint'),
       voiceLocale: $('#voice-locale'),
       voiceName: $('#voice-name'),
@@ -2875,6 +2911,7 @@
     });
 
     els.voiceModel.addEventListener('change', () => setModel(els.voiceModel.value));
+    els.voiceDownloadBtn.addEventListener('click', downloadVoices);
     els.voiceLocale.addEventListener('change', () => {
       localStorage.setItem('ab.locale', els.voiceLocale.value);
       fillVoicesForLocale(els.voiceLocale.value);

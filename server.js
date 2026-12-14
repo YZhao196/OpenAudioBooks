@@ -12,6 +12,11 @@ const tts = require('./src/tts');
 const jobs = require('./src/jobs');
 const { scrubPaths } = require('./src/sanitize');
 const { ffmpegAvailable } = require('./src/audio');
+const { ROOT, pythonCommand } = require('./src/python');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+
+const runFile = promisify(execFile);
 
 const app = express();
 app.disable('x-powered-by');
@@ -448,6 +453,48 @@ app.get('/api/voices', async (req, res, next) => {
     const list = await tts.voices();
     voiceCache = { at: Date.now(), list };
     res.json({ voices: list, cached: false });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const voiceDownloads = new Map();
+
+async function downloadVoiceGroup(group) {
+  const catalog = await tts.voices({ all: true });
+  const wanted = catalog.filter(
+    (voice) => voice.engine === 'piper' && (voice.grade === 'High') === (group === 'piper-high')
+  );
+  const missing = wanted.filter((voice) => !voice.downloaded);
+  for (const voice of missing) {
+    await runFile(
+      pythonCommand(),
+      ['-m', 'piper.download_voices', voice.model, '--data-dir', path.join(config.DATA_DIR, 'piper')],
+      { cwd: ROOT, timeout: 20 * 60 * 1000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }
+    ).catch((error) => {
+      const failure = new Error(`Could not download the ${voice.name || voice.model} voice. Check the connection and try again.`);
+      failure.status = 502;
+      failure.cause = error;
+      throw failure;
+    });
+  }
+  return missing.map((voice) => voice.model);
+}
+
+app.post('/api/voices/download', async (req, res, next) => {
+  try {
+    const group = String((req.body || {}).group || '');
+    if (group !== 'piper-high' && group !== 'piper-medium') {
+      return res.status(400).json({ error: 'Choose which fast voices to download.' });
+    }
+    let pending = voiceDownloads.get(group);
+    if (!pending) {
+      pending = downloadVoiceGroup(group).finally(() => voiceDownloads.delete(group));
+      voiceDownloads.set(group, pending);
+    }
+    const models = await pending;
+    voiceCache = { at: 0, list: null };
+    res.json({ ok: true, group, models });
   } catch (error) {
     next(error);
   }

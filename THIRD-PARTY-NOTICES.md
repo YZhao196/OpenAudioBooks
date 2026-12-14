@@ -1,0 +1,64 @@
+# Third-party notices
+
+OpenAudioBooks is distributed under the GNU General Public License v3.0 or
+later (see `LICENSE`). The installers also redistribute the components below.
+Where a component is GPL-licensed, its source is available from the link given
+and from this repository's own source, satisfying the GPL's source
+requirements for the combined distribution.
+
+## Bundled in the Windows installer
+
+| Component | License | Source |
+|---|---|---|
+| Node.js runtime (`node.exe`) | MIT | https://github.com/nodejs/node |
+| ffmpeg (GPL build, N-92722) | GPL-3.0-or-later | https://ffmpeg.org/download.html · build: https://github.com/ffmpeg/ffmpeg |
+| CPython 3.11.9 (NuGet package) | PSF-2.0 | https://www.python.org/downloads/ |
+| express | MIT | https://github.com/expressjs/express |
+| pdfjs-dist | Apache-2.0 | https://github.com/mozilla/pdf.js |
+| mammoth | BSD-2-Clause | https://github.com/mwilliamson/mammoth.js |
+| adm-zip | MIT | https://github.com/cthackers/adm-zip |
+| word-list | MIT (data: various) | https://github.com/sindresorhus/word-list |
+
+## Installed from PyPI
+
+| Component | License | Source |
+|---|---|---|
+| kokoro | Apache-2.0 | https://github.com/hexgrad/kokoro |
+| misaki | Apache-2.0 | https://github.com/hexgrad/misaki |
+| phonemizer-fork | GPL-3.0-or-later | https://github.com/bootphon/phonemizer |
+| espeak-ng (via espeakng-loader and piper-tts) | GPL-3.0-or-later | https://github.com/espeak-ng/espeak-ng |
+| piper-tts | GPL-3.0-or-later | https://github.com/OHF-Voice/piper1-gpl |
+| torch / torchaudio | BSD-3-Clause | https://github.com/pytorch/pytorch |
+| transformers | Apache-2.0 | https://github.com/huggingface/transformers |
+| spaCy | MIT | https://github.com/explosion/spaCy |
+| onnxruntime / onnxruntime-directml | MIT | https://github.com/microsoft/onnxruntime |
+| soundfile | BSD-3-Clause | https://github.com/bastibe/python-soundfile |
+| mobi | MIT | https://github.com/iscc/mobi |
+| numpy | BSD-3-Clause | https://github.com/numpy/numpy |
+
+The exact pinned versions and wheel hashes are in `requirements-tts.txt`,
+`requirements-tts-directml.txt` and `requirements-tts-mac.txt`.
+
+## Models
+
+| Model | License | Source |
+|---|---|---|
+| Kokoro-82M | Apache-2.0 | https://huggingface.co/hexgrad/Kokoro-82M |
+| Wav2Vec2 ASR base 960h (word aligner) | MIT (model card) | https://pytorch.org/audio/stable/pipelines.html |
+
+## Piper voices
+
+Piper voice models carry the terms of the dataset they were trained on. Check
+each model card before redistributing generated audio commercially.
+
+| Voice | Model | Model card |
+|---|---|---|
+| Cori (en_GB) | `en_GB-cori-high` | https://huggingface.co/rhasspy/piper-voices |
+| Northern (en_GB) | `en_GB-northern_english_male-medium` | https://huggingface.co/rhasspy/piper-voices |
+| Alba (en_GB) | `en_GB-alba-medium` | https://huggingface.co/rhasspy/piper-voices |
+| Alan (en_GB) | `en_GB-alan-medium` | https://huggingface.co/rhasspy/piper-voices |
+| Ryan (en_US) | `en_US-ryan-high` | https://huggingface.co/rhasspy/piper-voices |
+| Lessac (en_US) | `en_US-lessac-medium` | https://huggingface.co/rhasspy/piper-voices |
+
+Books you convert remain subject to their own copyright. OpenAudioBooks does
+not include or distribute any book content.

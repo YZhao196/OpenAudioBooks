@@ -38,12 +38,16 @@ ExtraDiskSpaceRequired=7000000000
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "models"; Description: "Download the speech models now (about 700 MB, makes the first audiobook start immediately)"; GroupDescription: "Speech models:"; Flags: checkedonce
+Name: "models"; Description: "Download the speech models now (optional, about 700 MB, makes the first audiobook start immediately)"; GroupDescription: "Speech models:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules\*,.venv\*,data\*,.git\*,.github\*,.claude\*,__pycache__\*,dist\*,installer\*,*.log,.env"
-Source: "..\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules\*,.venv\*,data\*,.git\*,.github\*,.claude\*,__pycache__\*,dist\*,installer\*,tests\*,*.log,.env"
+; pdfjs 4 keeps Node text extraction in legacy/ and the browser build in build/;
+; only the bundled viewer, type definitions and source maps are unused.
+; @napi-rs/canvas is pdfjs's optional Node renderer; the app renders pages in
+; the browser and only extracts text in Node, so it is not bundled.
+Source: "..\node_modules\*"; DestDir: "{app}\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "@napi-rs\*,pdfjs-dist\image_decoders\*,pdfjs-dist\types\*,pdfjs-dist\web\*,pdfjs-dist\build\*.map,pdfjs-dist\legacy\build\*.map,pdfjs-dist\*.map"
 Source: "vendor\node\node.exe"; DestDir: "{app}\runtime\node"; Flags: ignoreversion
 Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\ffmpeg"; Flags: ignoreversion
 Source: "vendor\python-3.11.9.nupkg"; DestDir: "{app}\runtime"; DestName: "python.nupkg"; Flags: ignoreversion
