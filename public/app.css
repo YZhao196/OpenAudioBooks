@@ -808,31 +808,62 @@ body.has-lightbox { overflow: hidden; }
 
 .voice-download .hint { margin: 0 0 8px; }
 
-/* --- desktop window chrome --------------------------------------------
-   Follows the YZ Design System titlebar: a 36 px drag row on
-   var(--bg-soft), and 46 px controls on a full-height hit area. Close
-   inverts to the foreground instead of turning red. */
-body.is-desktop .topbar {
+/* --- window shell -------------------------------------------------------
+   Follows the YZ Design System titlebar: a 36 px full-width drag row on
+   var(--bg-soft), app mark and title on the left, 46 px window controls on a
+   full-height hit area at the right. Close inverts to the foreground.
+   In the desktop app the window fills the native frame edge to edge. */
+.win { grid-template-rows: auto minmax(0, 1fr); }
+
+.topbar {
+  grid-column: 1 / -1;
   height: 36px;
-  padding-left: 12px;
+  gap: 10px;
+  padding: 0 0 0 12px;
   background: var(--bg-soft);
   -webkit-app-region: drag;
   app-region: drag;
   user-select: none;
 }
-body.is-desktop .topbar button,
-body.is-desktop .topbar a,
-body.is-desktop .topbar input,
-body.is-desktop .topbar select {
+.topbar button,
+.topbar a,
+.topbar input,
+.topbar select {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-body.is-desktop.is-mac .topbar { padding-left: 84px; }
+.topbar > .icon-btn { width: 30px; height: 30px; }
+.topbar .crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.topbar .crumbs b { color: var(--fg); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; }
+.topbar .crumbs i { font-style: normal; color: var(--dim); }
+
+.tb-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 5px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.02em;
+}
 
 .tb-controls {
   display: flex;
   align-self: stretch;
-  margin-left: 4px;
+  margin-left: 2px;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -852,3 +883,9 @@ body.is-desktop.is-mac .topbar { padding-left: 84px; }
 .win-ctl:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .win-ctl .ico { width: 14px; height: 14px; stroke-width: 1.5; }
 @media (max-width: 760px) { .win-ctl { width: 38px; } }
+
+.rail-head { justify-content: flex-end; height: 32px; padding: 0 6px; }
+body.is-desktop.is-mac .topbar { padding-left: 84px; }
+
+body.is-desktop .app { max-width: none; padding: 0; }
+body.is-desktop .win { border: 0; border-radius: 0; box-shadow: none; }
