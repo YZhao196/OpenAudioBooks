@@ -1,5 +1,6 @@
 use crate::app::{directory_usage, AppContext, BookEntry, NoopWindow};
 use crate::config;
+use crate::chunk::chunk_text;
 use crate::extract::extract_book;
 use crate::jobs::{is_safe_chapter_file, now_ms, JobError};
 use crate::paths::{data_dir, pdfjs_module, public_dir, root_dir};
@@ -975,10 +976,12 @@ async fn api_create_job(
     let cfg = config::get();
     let mut requests = 0usize;
     let mut chars = 0usize;
+    let mut seconds = 0usize;
     for index in &chapters {
         if let Some(chapter) = entry.book.chapters.get(*index) {
-            requests += ((chapter.chars as f64) / (cfg.chunk_chars as f64)).ceil().max(1.0) as usize;
+            requests += chunk_text(&chapter.text, cfg.chunk_chars).len();
             chars += chapter.chars;
+            seconds += chapter.seconds;
         }
     }
     let speed = body.get("speed").and_then(Value::as_f64).unwrap_or(1.0);
@@ -990,7 +993,7 @@ async fn api_create_job(
         StatusCode::CREATED,
         json!({
             "job": job,
-            "estimate": { "requests": requests, "chars": chars, "seconds": entry.book.seconds },
+            "estimate": { "requests": requests, "chars": chars, "seconds": seconds },
         }),
     )
 }

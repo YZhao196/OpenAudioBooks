@@ -130,12 +130,18 @@ fn collect_items(text_page: &PdfPageText<'_>) -> Vec<PdfItem> {
         let width = ch.loose_bounds().map(|r| r.width().value as f64).unwrap_or((height * 0.5).max(0.0));
         let generated = ch.is_generated().unwrap_or(false);
         let Some(c) = unicode else { continue };
+        let c = if c == '\u{0002}' { '-' } else { c };
         if c == '\r' || c == '\n' {
-            finalize(&mut current, &mut items, true, last_x_end);
+            // PDFium emits generated line breaks after every glyph in some
+            // letter-spaced text runs; real line changes are tracked by y.
+            if !generated {
+                finalize(&mut current, &mut items, true, last_x_end);
+            }
             continue;
         }
-        if generated && (c == ' ' || c == '\u{00a0}') {
-            // Keep generated spaces; they separate words in the text stream.
+        if generated && c.is_whitespace() {
+            // Word gaps are reconstructed from glyph positions below.
+            continue;
         }
         let start_new = match current.as_ref() {
             None => true,
@@ -159,6 +165,12 @@ fn collect_items(text_page: &PdfPageText<'_>) -> Vec<PdfItem> {
             });
         }
         if let Some(item) = current.as_mut() {
+            if !item.text.is_empty() {
+                let last_char = item.text.chars().last().unwrap_or(' ');
+                if !last_char.is_whitespace() && !c.is_whitespace() && x - last_x_end > 1.5 {
+                    item.text.push(' ');
+                }
+            }
             item.text.push(c);
         }
         last_x_end = x + width;
@@ -374,7 +386,8 @@ fn rejoin_pdf_line(line: &str) -> String {
                 .iter()
                 .map(|(core, _)| core.trim_end_matches('-'))
                 .collect();
-            let candidate_re = Regex::new(r"^[A-Za-z][A-Za-z'’]*$").unwrap();
+            static CANDIDATE_RE: OnceLock<Regex> = OnceLock::new();
+            let candidate_re = CANDIDATE_RE.get_or_init(|| Regex::new(r"^[A-Za-z][A-Za-z'’]*$").unwrap());
             if candidate.chars().count() < 3 || !candidate_re.is_match(&candidate) {
                 continue;
             }
@@ -389,7 +402,8 @@ fn rejoin_pdf_line(line: &str) -> String {
             let allow_known = !all_parts
                 || split_compounds().contains(lower.as_str())
                 || suffix_fragments().contains(last_fragment.as_str());
-            let proper_re = Regex::new(r"^[A-Z][a-z]+$").unwrap();
+            static PROPER_RE: OnceLock<Regex> = OnceLock::new();
+            let proper_re = PROPER_RE.get_or_init(|| Regex::new(r"^[A-Z][a-z]+$").unwrap());
             let proper = (2..=4).contains(&take)
                 && proper_re.is_match(&candidate)
                 && parts.iter().all(|(core, _)| core.chars().count() <= 4)
@@ -412,13 +426,18 @@ fn rejoin_pdf_line(line: &str) -> String {
 }
 
 fn normalize_pdf_line(line: &str) -> String {
+    static DIGITS: OnceLock<Regex> = OnceLock::new();
+    static SPACES: OnceLock<Regex> = OnceLock::new();
+    let digits_re = DIGITS.get_or_init(|| Regex::new(r"\d+").unwrap());
+    let spaces_re = SPACES.get_or_init(|| Regex::new(r"\s+").unwrap());
     let lower = line.to_lowercase();
-    let digits = Regex::new(r"\d+").unwrap().replace_all(&lower, "#");
-    Regex::new(r"\s+").unwrap().replace_all(&digits, " ").trim().to_string()
+    let digits = digits_re.replace_all(&lower, "#");
+    spaces_re.replace_all(&digits, " ").trim().to_string()
 }
 
 fn is_page_number(line: &str) -> bool {
-    Regex::new(r"(?i)^(?:\d{1,4}|[ivxlcdm]{1,10})$").unwrap().is_match(line.trim())
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)^(?:\d{1,4}|[ivxlcdm]{1,10})$").unwrap()).is_match(line.trim())
 }
 
 fn remove_repeated_pdf_lines(pages: &mut [String]) {
@@ -701,7 +720,8 @@ fn bible_book_heading(lines: &[&str], index: usize) -> Option<BibleBookRef> {
     if line.is_empty() || line.chars().count() > 26 {
         return None;
     }
-    let two_digits = Regex::new(r"\d{2,}").unwrap();
+    static TWO_DIGITS: OnceLock<Regex> = OnceLock::new();
+    let two_digits = TWO_DIGITS.get_or_init(|| Regex::new(r"\d{2,}").unwrap());
     if two_digits.is_match(line) {
         return None;
     }
@@ -800,7 +820,8 @@ fn smart_case_heading(text: &str) -> String {
 fn chapter_heading(line: &str) -> Option<Heading> {
     static NUMBERED: OnceLock<Regex> = OnceLock::new();
     static NAMED: OnceLock<Regex> = OnceLock::new();
-    let text = Regex::new(r"\s+").unwrap().replace_all(line.trim(), " ").trim().to_string();
+    static SPACES: OnceLock<Regex> = OnceLock::new();
+    let text = SPACES.get_or_init(|| Regex::new(r"\s+").unwrap()).replace_all(line.trim(), " ").trim().to_string();
     let text_len = text.chars().count();
     if text.is_empty() || text_len > 90 {
         return None;
@@ -1252,9 +1273,11 @@ fn is_bible_header_line(line: &str) -> bool {
     if bible_running_header(line, None).is_some() {
         return true;
     }
-    let page_first = Regex::new(r"^(\d{1,4})\s+(.+)$").unwrap();
+    static PAGE_FIRST: OnceLock<Regex> = OnceLock::new();
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    let page_first = PAGE_FIRST.get_or_init(|| Regex::new(r"^(\d{1,4})\s+(.+)$").unwrap());
     let Some(caps) = page_first.captures(line) else { return false };
-    let named = Regex::new(r"^((?:[1-3]\s*)?[A-Za-z][A-Za-z .'’-]*?)\s+(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$").unwrap();
+    let named = NAMED.get_or_init(|| Regex::new(r"^((?:[1-3]\s*)?[A-Za-z][A-Za-z .'’-]*?)\s+(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$").unwrap());
     if let Some(named_caps) = named.captures(&caps[2]) {
         return bible_book(&named_caps[1]).is_some();
     }
@@ -1439,7 +1462,7 @@ fn extract_pdf_sync(buffer: &[u8], fallback_title: &str) -> Result<RawBook, Extr
 
     let mut outline: Vec<OutlineEntry> = Vec::new();
     if let Some(root) = document.bookmarks().root() {
-        collect_bookmarks(&root, &[], &mut outline);
+        collect_bookmark_siblings(&root, &[], &mut outline);
     }
 
     let mut page_texts: Vec<PageText> = raw_pages
@@ -1640,17 +1663,32 @@ fn bookmark_dest_page(bookmark: &PdfBookmark<'_>) -> Option<usize> {
     None
 }
 
-fn collect_bookmarks(bookmark: &PdfBookmark<'_>, ancestors: &[String], out: &mut Vec<OutlineEntry>) {
-    let title = clean_heading(&bookmark.title().unwrap_or_default().replace('\0', ""));
-    if title.is_empty() {
-        return;
-    }
-    let page = bookmark_dest_page(bookmark);
-    let mut path = ancestors.to_vec();
-    path.push(title.clone());
-    out.push(OutlineEntry { title, page, path: path.clone() });
-    for child in bookmark.iter_direct_children() {
-        collect_bookmarks(&child, &path, out);
+fn collect_bookmark_siblings(
+    first: &PdfBookmark<'_>,
+    ancestors: &[String],
+    out: &mut Vec<OutlineEntry>,
+) {
+    let mut current = Some(first.clone());
+    while let Some(bookmark) = current {
+        let title = clean_heading(&bookmark.title().unwrap_or_default().replace('\0', ""));
+        let path = if title.is_empty() {
+            ancestors.to_vec()
+        } else {
+            let mut path = ancestors.to_vec();
+            path.push(title.clone());
+            path
+        };
+        if !title.is_empty() {
+            out.push(OutlineEntry {
+                title,
+                page: bookmark_dest_page(&bookmark),
+                path: path.clone(),
+            });
+        }
+        if let Some(child) = bookmark.first_child() {
+            collect_bookmark_siblings(&child, &path, out);
+        }
+        current = bookmark.next_sibling();
     }
 }
 
