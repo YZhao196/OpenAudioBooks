@@ -1,27 +1,21 @@
 {
   "name": "audiobook-reader",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Upload a book, get an audiobook back — read locally by Kokoro-82M.",
-  "main": "electron/main.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "desktop": "electron .",
-    "build:mac": "bash installer/build-mac.sh"
+    "start": "cargo run --manifest-path src-tauri/Cargo.toml -- --server-only",
+    "dev": "cargo run --manifest-path src-tauri/Cargo.toml -- --server-only",
+    "desktop": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "build:mac": "bash installer/build-mac.sh",
+    "build:win": "powershell -ExecutionPolicy Bypass -File installer/build.ps1",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
-    "express": "^4.21.2",
-    "mammoth": "^1.9.0",
-    "pdfjs-dist": "4.10.38",
-    "word-list": "^4.1.0"
+    "pdfjs-dist": "4.10.38"
   },
-  "license": "GPL-3.0-or-later",
-  "devDependencies": {
-    "electron": "^45.7.0"
-  }
+  "license": "GPL-3.0-or-later"
 }

@@ -232,26 +232,107 @@
     if (document.querySelector('.update-pop')) return;
 
     const dismiss = h('button', { class: 'btn ghost sm', type: 'button', text: 'Dismiss' });
+    const status = h('div', { class: 'update-pop-status', hidden: true });
+    const bar = h('div', { class: 'update-pop-bar', hidden: true }, h('span'));
+    const actions = [
+      h('a', {
+        class: 'btn ghost sm',
+        href: info.url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: 'View release'
+      })
+    ];
+    let updateButton = null;
+    if (info.canUpdate) {
+      updateButton = h('button', { class: 'btn solid sm', type: 'button', text: 'Update now' });
+      actions.unshift(updateButton);
+    }
+    actions.push(dismiss);
     const pop = h('div', { class: 'update-pop', role: 'status' },
       h('div', { class: 'update-pop-head' },
         h('span', { class: 'status st-plan' }, h('i'), 'Update available'),
         h('span', { class: 'panel-sub', text: `v${info.latest} · you have v${info.current}` })
       ),
-      h('div', { class: 'update-pop-actions' },
-        h('a', {
-          class: 'btn solid sm',
-          href: info.url,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          text: 'View release'
-        }),
-        dismiss
-      )
+      status,
+      bar,
+      h('div', { class: 'update-pop-actions' }, ...actions)
     );
     dismiss.addEventListener('click', () => {
       localStorage.setItem('ab.updateDismissed', info.latest);
       pop.remove();
     });
+
+    function setStatus(text, kind = '') {
+      status.hidden = false;
+      status.textContent = text;
+      status.classList.toggle('is-error', kind === 'error');
+    }
+    function setProgress(fraction) {
+      bar.hidden = false;
+      const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+      bar.firstElementChild.style.width = `${pct}%`;
+    }
+    function failed(message) {
+      setStatus(message || 'The update failed. Try again.', 'error');
+      if (updateButton) {
+        updateButton.disabled = false;
+        updateButton.textContent = 'Retry update';
+      }
+      dismiss.disabled = false;
+    }
+    async function pollUpdate() {
+      let st;
+      try {
+        const res = await fetch('/api/update/status');
+        st = await res.json();
+      } catch {
+        setTimeout(pollUpdate, 900);
+        return;
+      }
+      if (!st || !st.phase) {
+        setTimeout(pollUpdate, 500);
+        return;
+      }
+      if (st.phase === 'downloading') {
+        const fraction = st.total ? st.received / st.total : Number(st.progress) || 0;
+        setProgress(fraction);
+        setStatus(`Downloading update… ${Math.round(fraction * 100)}%`);
+        setTimeout(pollUpdate, 300);
+      } else if (st.phase === 'verifying') {
+        setProgress(1);
+        setStatus('Verifying the update…');
+        setTimeout(pollUpdate, 300);
+      } else if (st.phase === 'installing') {
+        setProgress(1);
+        setStatus('Installing the update — OpenAudioBooks will restart automatically.');
+        setTimeout(pollUpdate, 500);
+      } else if (st.phase === 'error') {
+        failed(st.error || st.message);
+      } else {
+        setTimeout(pollUpdate, 500);
+      }
+    }
+    if (updateButton) {
+      updateButton.addEventListener('click', async () => {
+        updateButton.disabled = true;
+        dismiss.disabled = true;
+        setProgress(0);
+        setStatus('Starting the update…');
+        try {
+          const res = await fetch('/api/update/install', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{}'
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Could not start the update.');
+          pollUpdate();
+        } catch (error) {
+          failed(error.message);
+        }
+      });
+    }
     document.body.append(pop);
   }
 

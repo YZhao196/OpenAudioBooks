@@ -1,4 +1,4 @@
-; Inno Setup script for OpenAudioBooks.
+; Inno Setup script for OpenAudioBooks (Rust/Tauri build).
 ; Build with installer\build.ps1 (uses the version from package.json).
 
 #define MyAppName "OpenAudioBooks"
@@ -30,7 +30,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=no
+CloseApplications=yes
+RestartApplications=no
 DisableWelcomePage=no
 ExtraDiskSpaceRequired=7000000000
 
@@ -42,38 +43,44 @@ Name: "models"; Description: "Download the speech models now (optional, about 70
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\*"; DestDir: "{app}\runtime\electron\resources\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules,.venv,data,.git,.github,.claude,__pycache__,dist,installer,tests,*.log,.env"
-; pdfjs 4 keeps Node text extraction in legacy/ and the browser build in build/;
-; only the bundled viewer, type definitions and source maps are unused.
-; @napi-rs/canvas is pdfjs's optional Node renderer; the app renders pages in
-; the browser and only extracts text in Node, so it is not bundled.
-Source: "..\node_modules\*"; DestDir: "{app}\runtime\electron\resources\app\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "@napi-rs,electron,@electron,pdfjs-dist\image_decoders,pdfjs-dist\types,pdfjs-dist\web,pdfjs-dist\build\*.map,pdfjs-dist\legacy\build\*.map,pdfjs-dist\*.map"
-Source: "vendor\electron\*"; DestDir: "{app}\runtime\electron"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\electron\resources\app\runtime\ffmpeg"; Flags: ignoreversion
+Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules,.venv,data,.git,.github,.claude,__pycache__,dist,installer,tests,*.log,.env,electron,src,src-tauri,server.js,start.cmd,start.command,install-mac.command,package.json,package-lock.json,public\vendor"
+Source: "..\src-tauri\target\release\OpenAudioBooks.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\node_modules\pdfjs-dist\build\pdf.mjs"; DestDir: "{app}\public\vendor"; Flags: ignoreversion
+Source: "..\node_modules\pdfjs-dist\build\pdf.worker.mjs"; DestDir: "{app}\public\vendor"; Flags: ignoreversion
+Source: "vendor\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "vendor\ffmpeg.exe"; DestDir: "{app}\runtime\ffmpeg"; Flags: ignoreversion
 Source: "vendor\python-3.11.9.nupkg"; DestDir: "{app}\runtime"; DestName: "python.nupkg"; Flags: ignoreversion
-Source: "..\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "app.ico"; DestDir: "{app}\runtime\electron\resources\app"; Flags: ignoreversion
 
 [InstallDelete]
-Type: files; Name: "{app}\runtime\python-setup.exe"
-Type: filesandordirs; Name: "{app}\runtime\node"
+; Remove files left by the Electron-based releases.
+Type: filesandordirs; Name: "{app}\runtime\electron"
+Type: filesandordirs; Name: "{app}\node_modules"
+Type: filesandordirs; Name: "{app}\electron"
+Type: filesandordirs; Name: "{app}\src"
+Type: files; Name: "{app}\server.js"
+Type: files; Name: "{app}\package.json"
+Type: files; Name: "{app}\package-lock.json"
+Type: files; Name: "{app}\start.cmd"
+Type: files; Name: "{app}\start.command"
+Type: files; Name: "{app}\install-mac.command"
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\runtime\electron\electron.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "OpenAudioBooks"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\OpenAudioBooks.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "OpenAudioBooks"
 Name: "{group}\Open data folder"; Filename: "{userappdata}\OpenAudioBooks\data"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\runtime\electron\electron.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\OpenAudioBooks.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\runtime\electron\electron.exe"; Description: "Start {#MyAppName}"; Flags: postinstall nowait skipifsilent
+; Intentionally runs in silent mode too so one-click updates relaunch the app.
+Filename: "{app}\OpenAudioBooks.exe"; Description: "Start {#MyAppName}"; Flags: postinstall nowait
 
 [Code]
 function InitializeSetup(): Boolean;
 begin
   Result := True;
   SuppressibleMsgBox(
-    'OpenAudioBooks includes its own copies of Electron, ffmpeg and Python, so nothing else needs to be installed first.' + #13#10#13#10 +
+    'OpenAudioBooks includes its own copies of the app runtime, ffmpeg and Python, so nothing else needs to be installed first.' + #13#10#13#10 +
     'Setup then downloads about 1 GB of speech packages and needs an internet connection. The speech models and fast voices download from the app later, unless you tick the optional pre-download.',
     mbInformation, MB_OK, IDOK);
 end;

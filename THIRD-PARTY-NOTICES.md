@@ -10,15 +10,12 @@ requirements for the combined distribution.
 
 | Component | License | Source |
 |---|---|---|
-| Electron / Chromium (desktop shell) | MIT; Chromium under BSD-style licenses | https://github.com/electron/electron |
-| Node.js (inside Electron) | MIT | https://github.com/nodejs/node |
+| Tauri / wry (desktop shell, Rust) | MIT / Apache-2.0 | https://github.com/tauri-apps/tauri |
+| PDFium (PDF text extraction) | BSD-3-Clause | https://pdfium.googlesource.com/pdfium/ · builds: https://github.com/bblanchon/pdfium-binaries |
 | ffmpeg (GPL build, N-92722) | GPL-3.0-or-later | https://ffmpeg.org/download.html · build: https://github.com/ffmpeg/ffmpeg |
 | CPython 3.11.9 (NuGet package) | PSF-2.0 | https://www.python.org/downloads/ |
-| express | MIT | https://github.com/expressjs/express |
-| pdfjs-dist | Apache-2.0 | https://github.com/mozilla/pdf.js |
-| mammoth | BSD-2-Clause | https://github.com/mwilliamson/mammoth.js |
-| adm-zip | MIT | https://github.com/cthackers/adm-zip |
-| word-list | MIT (data: various) | https://github.com/sindresorhus/word-list |
+| pdfjs-dist (browser PDF page previews) | Apache-2.0 | https://github.com/mozilla/pdf.js |
+| word-list (embedded English dictionary, Rust) | MIT (data: various) | https://github.com/sindresorhus/word-list |
 
 ## Installed from PyPI
 

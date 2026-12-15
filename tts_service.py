@@ -7,6 +7,7 @@ audiobook and the word-seek timeline.
 """
 
 import argparse
+import errno
 import hmac
 import json
 import logging
@@ -21,6 +22,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# Hugging Face links cache snapshots with symlinks. On Windows those can
+# transiently fail to open (Errno 22) while the cache is being rewritten, so
+# keep plain copies there. Must be set before huggingface_hub is imported.
+if os.name == "nt":
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
 warnings.filterwarnings("ignore")
 for _logger in (
     "huggingface_hub",
@@ -34,7 +42,8 @@ for _logger in (
 MODEL_ID = "hexgrad/Kokoro-82M"
 SAMPLE_RATE = 24000
 ROOT = Path(__file__).resolve().parent
-TMP_DIR = ROOT / "data" / "tts-tmp"
+DATA_DIR = Path(os.environ.get("OPEN_AUDIOBOOKS_DATA") or (ROOT / "data")).resolve()
+TMP_DIR = DATA_DIR / "tts-tmp"
 TMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -44,7 +53,7 @@ def _load_token():
     if token:
         return token
     try:
-        return (ROOT / "data" / "tts-token").read_text(encoding="utf-8").strip()
+        return (DATA_DIR / "tts-token").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
@@ -225,7 +234,7 @@ for voice_id, name, gender, locale, locale_name, model in PIPER_ROWS:
             "grade": "High" if "-high" in model else "",
             "engine": "piper",
             "model": model,
-            "downloaded": (ROOT / "data" / "piper" / f"{model}.onnx").exists(),
+            "downloaded": (DATA_DIR / "piper" / f"{model}.onnx").exists(),
         }
     )
 
@@ -287,22 +296,58 @@ def _hint(message):
 _kokoro_device = "cpu"
 
 
+def _remove_broken_cache_link(exc):
+    """A cache symlink mid-rewrite can raise Errno 22 (or a loop on Unix)
+    when opened. Removing just that link lets huggingface_hub rebuild it."""
+    if exc.errno not in (errno.EINVAL, errno.ELOOP):
+        return False
+    filename = getattr(exc, "filename", None)
+    if not filename:
+        return False
+    try:
+        from huggingface_hub import constants
+
+        cache_root = Path(constants.HF_HUB_CACHE).resolve()
+        path = Path(filename)
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        parent = path.parent.resolve()
+        if parent != cache_root and cache_root not in parent.parents:
+            return False
+        if not path.is_symlink():
+            return False
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _new_pipeline(lang_code, device):
+    from kokoro import KPipeline
+
+    try:
+        return KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device=device)
+    except OSError as exc:
+        if not _remove_broken_cache_link(exc):
+            raise
+        print(f"[kokoro] cleared broken cache link {exc.filename}; retrying", flush=True)
+        return KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device=device)
+
+
 def get_pipeline(lang_code):
     global _kokoro_device
     with _pipeline_lock:
         if lang_code not in _pipelines:
-            from kokoro import KPipeline
-
             device = _kokoro_device
             print(f"[kokoro] loading language '{lang_code}' on {device}…", flush=True)
             try:
-                _pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device=device)
+                _pipelines[lang_code] = _new_pipeline(lang_code, device)
             except Exception as exc:
                 if device == "cpu":
                     raise
                 print(f"[kokoro] {device} failed ({exc}); falling back to CPU", flush=True)
                 _kokoro_device = "cpu"
-                _pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device="cpu")
+                _pipelines[lang_code] = _new_pipeline(lang_code, "cpu")
             print(f"[kokoro] language '{lang_code}' ready", flush=True)
         return _pipelines[lang_code]
 
@@ -473,7 +518,7 @@ def piper_has_directml():
 
 
 def load_piper_voice(model_name, device):
-    path = ROOT / "data" / "piper" / f"{model_name}.onnx"
+    path = DATA_DIR / "piper" / f"{model_name}.onnx"
     if not path.exists():
         raise RuntimeError(
             f"Piper voice '{model_name}' is not downloaded. "
@@ -719,7 +764,7 @@ class Handler(BaseHTTPRequestHandler):
                 if voice.get("engine") != "piper":
                     available.append(voice)
                     continue
-                downloaded = (ROOT / "data" / "piper" / f"{voice['model']}.onnx").exists()
+                downloaded = (DATA_DIR / "piper" / f"{voice['model']}.onnx").exists()
                 if not downloaded and not include_all:
                     continue
                 available.append({**voice, "downloaded": downloaded, "provider": provider})

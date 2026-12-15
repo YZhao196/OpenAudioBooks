@@ -1,9 +1,9 @@
 #Requires -Version 5.1
 <#
-  Builds dist\OpenAudioBooks-<version>-setup.exe with Inno Setup.
-  Vendors a private Node runtime, ffmpeg and the official Python installer
-  into installer\vendor (cached; ignored by git) so the setup needs no
-  system-wide prerequisites.
+  Builds dist\OpenAudioBooks-<version>-setup.exe with Inno Setup from the
+  Rust/Tauri desktop app in src-tauri. Vendors ffmpeg, the PDFium library and
+  the private Python package into installer\vendor (cached; ignored by git) so
+  the setup needs no system-wide prerequisites.
 
   Optional Authenticode signing: pass -Pfx and -PfxPassword, or set
   OPENAUDIOBOOKS_SIGN_PFX and OPENAUDIOBOOKS_SIGN_PFX_PASSWORD, with a
@@ -26,20 +26,41 @@ $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
 
 Push-Location $root
 try {
-  Write-Host 'Vendoring the Electron runtime…'
-  $electronDist = Join-Path $root 'node_modules\electron\dist'
-  if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) {
-    Write-Host '  downloading the Electron binary…'
-    & node (Join-Path $root 'node_modules\electron\install.js')
-    if ($LASTEXITCODE -ne 0) { throw 'Could not download Electron. Run npm install and try again.' }
+  Write-Host 'Building the Rust app (release)…'
+  if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw 'cargo was not found on PATH. Install the Rust toolchain from https://rustup.rs.'
   }
-  if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) { throw 'electron.exe was not found in node_modules\electron\dist.' }
-  $electronVersion = (Get-Content (Join-Path $root 'node_modules\electron\package.json') -Raw | ConvertFrom-Json).version
-  Write-Host "  electron $electronVersion"
-  $electronVendor = Join-Path $vendor 'electron'
-  if (Test-Path $electronVendor) { Remove-Item $electronVendor -Recurse -Force }
-  robocopy $electronDist $electronVendor /E /NFL /NDL /NJH /NJS /NP | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "Copying the Electron runtime failed (robocopy $LASTEXITCODE)." }
+  & cargo build --release --manifest-path (Join-Path $root 'src-tauri\Cargo.toml')
+  if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE." }
+  $exe = Join-Path $root 'src-tauri\target\release\OpenAudioBooks.exe'
+  if (-not (Test-Path $exe)) { throw "OpenAudioBooks.exe was not found at $exe." }
+
+  if (-not (Test-Path (Join-Path $root 'node_modules\pdfjs-dist\build\pdf.mjs'))) {
+    Write-Host 'Installing the pdf.js browser modules…'
+    & npm install --no-audit --no-fund --silent
+    if ($LASTEXITCODE -ne 0) { throw 'npm install failed.' }
+  }
+
+  if (-not (Test-Path (Join-Path $vendor 'pdfium.dll'))) {
+    Write-Host 'Fetching PDFium…'
+    $pdfiumUrl = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-win-x64.tgz'
+    $pdfiumSha = '6B24B1D1247E2471EF90042546EC8500BFFC3D6948B03C367BC148E87DD45489'
+    $archive = Join-Path $vendor 'pdfium-win-x64.tgz'
+    Invoke-WebRequest -Uri $pdfiumUrl -OutFile $archive
+    $actualSha = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToUpperInvariant()
+    if ($actualSha -ne $pdfiumSha) {
+      Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+      throw "PDFium archive checksum mismatch. Expected $pdfiumSha but got $actualSha."
+    }
+    $extract = Join-Path $vendor 'pdfium-extract'
+    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $extract | Out-Null
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $archive -C $extract
+    if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the PDFium archive.' }
+    Copy-Item (Join-Path $extract 'bin\pdfium.dll') (Join-Path $vendor 'pdfium.dll') -Force
+    Remove-Item $extract -Recurse -Force
+    Remove-Item -LiteralPath $archive -Force
+  }
 
   if (-not (Test-Path (Join-Path $vendor 'ffmpeg.exe'))) {
     Write-Host 'Fetching ffmpeg…'

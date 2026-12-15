@@ -801,6 +801,13 @@ body.has-lightbox { overflow: hidden; }
 }
 .update-pop-head { display: flex; flex-direction: column; gap: 3px; }
 .update-pop-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.update-pop-status { font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); }
+.update-pop-status.is-error { color: var(--fg); }
+.update-pop-bar { height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.update-pop-bar span {
+  display: block; width: 0; height: 100%; background: var(--fg);
+  transition: width var(--dur-fast, 160ms) linear;
+}
 
 @media (max-width: 620px) {
   .update-pop { left: 12px; right: 12px; width: auto; bottom: 12px; }

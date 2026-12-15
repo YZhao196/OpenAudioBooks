@@ -6,22 +6,22 @@ and returned as one continuous full-book MP3 plus a ZIP of chapter files. The
 manuscript is one continuous document; click any word to play from that point.
 Nothing is uploaded to a service and there is no API key or quota.
 
-On Windows it runs as a desktop program: the setup installs **OpenAudioBooks**
-with its own window, custom title bar (minimise, maximise, close), taskbar icon
-and Start-menu shortcut — no browser and no address to remember. Running from
-source still starts a local server you open at <http://127.0.0.1:4173>.
+On Windows and macOS it runs as a desktop program built with Rust and Tauri:
+the setup installs **OpenAudioBooks** with its own window, custom title bar
+(minimise, maximise, close), taskbar/Dock icon and Start-menu shortcut — no
+browser and no address to remember. Running from source starts a local server
+you open at <http://127.0.0.1:4173>.
 
 The interface is built on the YZ Design System's **Programs · Desktop** tokens
 and components (copied into `public/assets/css`).
 
 ## Requirements
 
-- Node 20+ (pdfjs-dist 4.x requires it)
-- Python 3.11 on Windows (the installer bundles 3.11.9); on Apple Silicon macOS 14+, Python 3.11 or 3.12
-- ffmpeg on `PATH` (encodes the final book and chapter files to MP3)
+- To build: Rust (stable, via rustup) and Node 20+ (npm, for the pdf.js browser modules)
+- To run from source: Python 3.11 on Windows (the installer bundles 3.11.9); on Apple Silicon macOS 14+, Python 3.11 or 3.12; and ffmpeg on `PATH`
 
-The Windows and macOS installers bundle Node, Python and ffmpeg, so these are
-only needed when running from source.
+The Windows and macOS installers bundle the Rust runtime, PDFium, Python and
+ffmpeg, so nothing else is needed to use the app.
 
 Kokoro runs on CPU. The first synthesis downloads the 82M model (about 330 MB)
 and the chosen voice. English books also use a Wav2Vec2 forced aligner (about
@@ -43,8 +43,8 @@ Piper use an AMD/Intel/NVIDIA GPU automatically, with a CPU fallback:
 Download `OpenAudioBooks-<version>-setup.exe` from the
 [releases page](https://github.com/YZhao196/OpenAudioBooks/releases) and run
 it. Nothing needs to be installed first: the setup ships its own copies of
-Electron, ffmpeg and a private Python runtime, and installs Python into the app
-folder rather than system-wide.
+the Rust/Tauri app, PDFium, ffmpeg and a private Python runtime, and installs
+Python into the app folder rather than system-wide.
 
 Setup adds the app to `%LOCALAPPDATA%\Programs\OpenAudioBooks`, then installs
 the speech packages (~1 GB). The Piper voices are downloaded from the app the
@@ -56,9 +56,10 @@ when you upgrade. Uninstalling asks whether to delete your books.
 
 To build the installer yourself, run
 `powershell -ExecutionPolicy Bypass -File installer\build.ps1` with
-[Inno Setup](https://jrsoftware.org/isdl.php) on `PATH`. The script vendors
-the runtimes into `installer\vendor` (git-ignored) and writes
-`dist\OpenAudioBooks-<version>-setup.exe`.
+[Inno Setup](https://jrsoftware.org/isdl.php) on `PATH` (or `npm run build:win`).
+The script compiles the Rust app in `src-tauri` with Cargo, vendors PDFium,
+ffmpeg and the private Python package into `installer\vendor` (git-ignored),
+and writes `dist\OpenAudioBooks-<version>-setup.exe`.
 
 The installer is unsigned unless a CA-issued code-signing certificate is
 supplied: set `OPENAUDIOBOOKS_SIGN_PFX` and
@@ -72,8 +73,8 @@ signing through the SignPath Foundation.
 
 Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, open it,
 and drag `OpenAudioBooks` into Applications. Nothing else needs to be
-installed first: the app contains its own Python, ffmpeg and the Electron
-runtime.
+installed first: the app contains its own Rust/Tauri runtime, PDFium, Python
+and ffmpeg.
 
 The first launch unpacks that Python and installs the speech packages
 (~1.3 GB), showing progress in a setup window. Fast voices download from the
@@ -89,8 +90,9 @@ macOS).
 
 `installer/build-mac.sh` builds the DMG on a Mac (or run `npm run build:mac`),
 and `.github/workflows/release.yml` builds and attaches it automatically when
-a release is published. It caches the Electron app, ffmpeg and the pinned
-python-build-standalone archive in `installer/vendor` (git-ignored).
+a release is published. It builds the Rust app with Cargo and caches PDFium,
+ffmpeg and the pinned python-build-standalone archive in `installer/vendor`
+(git-ignored).
 
 ### From source
 
@@ -101,8 +103,14 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install --require-hashes -r requirements-tts.txt
 .\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-tts-directml.txt
 .\.venv\Scripts\python -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir data/piper
-npm start
+cargo run --manifest-path src-tauri/Cargo.toml -- --server-only
 ```
+
+The desktop app is the Rust/Tauri binary (`cargo run --manifest-path
+src-tauri/Cargo.toml`). The backend (HTTP API, extraction, job pipeline,
+updater and window shell) is Rust in `src-tauri`; only `tts_service.py` remains
+Python. PDF text extraction uses PDFium (`src-tauri/resources/pdfium/pdfium.dll`
+on Windows, or `OPEN_AUDIOBOOKS_PDFIUM`).
 
 `requirements-tts.txt` is a hash lock for Windows x64 and CPython 3.11.
 `install.ps1` performs the same dependency steps in one go, which is useful
@@ -114,7 +122,9 @@ DMG is the self-contained alternative.
 
 Open <http://127.0.0.1:4173>. The app starts `tts_service.py` with the project
 venv automatically. The engine panel shows **Loading model** while it warms up,
-then **Ready**.
+then **Ready**. `cargo test --manifest-path src-tauri/Cargo.toml` runs the Rust
+unit tests; `OpenAudioBooks.exe --extract <file>` prints the extracted chapter
+list for diagnosing a book.
 
 The `espeakng-loader` package installed with Kokoro bundles espeak-ng. The
 `mobi` package is only needed for Kindle formats. DRM-protected Kindle files
@@ -219,9 +229,13 @@ pass and PDF layout reconstruction handle the bulk of it.
 On start, and every six hours, the app asks GitHub for the latest release of
 `YZhao196/OpenAudioBooks` (cached for an hour, no account needed). If the tag
 is newer than the installed version, a notice appears in the bottom-left
-corner with a link to the release; dismissing it remembers that version. Set
-`UPDATE_REPO` to point the check at a fork. Offline or rate-limited requests
-are ignored silently.
+corner. **Update now** downloads the matching installer for the current
+platform, verifies its published SHA-256 checksum, installs it silently and
+relaunches the app — no further prompts or steps. **View release** opens the
+release page, and **Dismiss** remembers that version. Set `UPDATE_REPO` to
+point the check at a fork. Offline or rate-limited requests are ignored
+silently. On macOS the build is not notarized; the updater still swaps the app
+bundle in place, but Gatekeeper may require re-approval.
 
 ## Licence
 

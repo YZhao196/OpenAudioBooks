@@ -1,11 +1,11 @@
 #Requires -Version 5.1
 <#
-  Sets up OpenAudioBooks on Windows.
+  Sets up OpenAudioBooks on Windows (Rust/Tauri build).
 
-  The installer ships private copies of Node, ffmpeg and the Python installer,
-  so nothing has to be installed system-wide. This script installs Python into
-  runtime\python, creates the virtual environment, installs the speech
-  packages and downloads the Piper voices.
+  The installer ships private copies of ffmpeg, PDFium and the Python package,
+  so nothing has to be installed system-wide. This script unpacks Python into
+  runtime\python, creates the virtual environment and installs the speech
+  packages.
 
   Options:
     -PreDownloadModels  also fetch the Kokoro and aligner models (~700 MB)
@@ -20,9 +20,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 Set-Location $root
-# Windows PowerShell does not sync the process working directory with
-# Set-Location, so native tools (npm, python) would run from wherever
-# powershell.exe started. Point them at the install folder.
 [Environment]::CurrentDirectory = $root
 
 $log = Join-Path $root 'install.log'
@@ -60,49 +57,27 @@ function Invoke-WithRetry($description, [scriptblock]$action, $attempts = 3) {
 Write-Host "OpenAudioBooks setup" -ForegroundColor Green
 Write-Host "Folder: $root"
 
+$appRoot = $root
 $runtime = Join-Path $root 'runtime'
-$electronExe = Join-Path $runtime 'electron\electron.exe'
+$appExe = Join-Path $root 'OpenAudioBooks.exe'
+$pdfiumDll = Join-Path $root 'pdfium.dll'
 $pythonDir = Join-Path $runtime 'python'
 $pythonExe = Join-Path $pythonDir 'python.exe'
 $pythonArchive = Join-Path $runtime 'python.nupkg'
-$appRoot = Join-Path $root 'runtime\electron\resources\app'
-# When run from a source checkout there is no packaged app folder.
-if (-not (Test-Path (Join-Path $appRoot 'package.json'))) { $appRoot = $root }
-$ffmpegExe = Join-Path $appRoot 'runtime\ffmpeg\ffmpeg.exe'
+$ffmpegExe = Join-Path $runtime 'ffmpeg\ffmpeg.exe'
 $venvPython = Join-Path $appRoot '.venv\Scripts\python.exe'
 
 Write-Step 'Checking the install folder'
-if (-not (Test-Path $electronExe)) { Stop-Install "The bundled Electron runtime is missing ($electronExe). Run the installer again." }
+if (-not (Test-Path $appExe)) { Stop-Install "OpenAudioBooks.exe is missing ($appExe). Run the installer again." }
+if (-not (Test-Path $pdfiumDll)) { Stop-Install "The PDF engine is missing ($pdfiumDll). Run the installer again." }
 if (-not (Test-Path $ffmpegExe)) { Stop-Install "The bundled ffmpeg is missing ($ffmpegExe). Run the installer again." }
-if (-not (Test-Path (Join-Path $appRoot 'node_modules\express'))) {
-  if (Get-Command npm -ErrorAction SilentlyContinue) {
-    Write-Host '  node_modules is missing; installing with the system npm…' -ForegroundColor Yellow
-    Invoke-WithRetry 'npm install' { & npm install --prefix "$appRoot" --omit=dev --no-audit --no-fund } 2
-  } else {
-    Stop-Install 'The bundled Node packages are missing. Run the installer again.'
-  }
-}
-
-function Invoke-ElectronNode([string[]]$arguments) {
-  $env:ELECTRON_RUN_AS_NODE = '1'
-  try {
-    $out = Join-Path $env:TEMP 'openaudiobooks-node-out.log'
-    $err = Join-Path $env:TEMP 'openaudiobooks-node-err.log'
-    $process = Start-Process -FilePath $electronExe -ArgumentList $arguments -WorkingDirectory $appRoot `
-      -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    return $process.ExitCode
-  } finally {
-    Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-  }
-}
-
-if ((Invoke-ElectronNode @('-e', '0')) -ne 0) {
-  Stop-Install 'The bundled Electron runtime could not run. Reinstall with a current build.'
+if (-not (Test-Path (Join-Path $appRoot 'public\vendor\pdf.mjs'))) {
+  Stop-Install 'The bundled web assets are missing. Run the installer again.'
 }
 
 $drive = (Get-Item $root).PSDrive
 $freeGb = [math]::Round($drive.Free / 1GB, 1)
-Write-Host "  electron runtime ok, ffmpeg present, ${freeGb} GB free"
+Write-Host "  app runtime ok, PDF engine present, ffmpeg present, ${freeGb} GB free"
 if ($drive.Free -lt 7GB) {
   Stop-Install "At least 7 GB of free disk space is needed (${freeGb} GB available)."
 }
@@ -171,8 +146,6 @@ if (-not $gpu) {
   & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $directmlRequirements --quiet
   if ($LASTEXITCODE -ne 0) {
     Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
-    # onnxruntime 1.32.0 is already pinned in requirements-tts.txt; reinstall
-    # just that wheel with its recorded hash.
     & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 `
       "onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72" --quiet
   }
@@ -195,11 +168,8 @@ Write-Step 'Verifying the installation'
 if ($LASTEXITCODE -ne 0) { Stop-Install 'The speech packages did not import correctly. See install.log.' }
 & $ffmpegExe -version | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Install 'The bundled ffmpeg did not start.' }
-if ((Invoke-ElectronNode @('-e', "require('express')")) -ne 0) {
-  Stop-Install 'The bundled Node packages did not load.'
-}
 
 Write-Step 'Finishing'
-Write-Host 'OpenAudioBooks is ready. Start it from the Start menu, or run start.cmd.' -ForegroundColor Green
+Write-Host 'OpenAudioBooks is ready. Start it from the Start menu, or run OpenAudioBooks.exe.' -ForegroundColor Green
 try { Stop-Transcript | Out-Null } catch { }
 exit 0
