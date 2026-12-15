@@ -60,6 +60,14 @@ To build the installer yourself, run
 the runtimes into `installer\vendor` (git-ignored) and writes
 `dist\OpenAudioBooks-<version>-setup.exe`.
 
+The installer is unsigned unless a CA-issued code-signing certificate is
+supplied: set `OPENAUDIOBOOKS_SIGN_PFX` and
+`OPENAUDIOBOOKS_SIGN_PFX_PASSWORD` (or pass `-Pfx` and `-PfxPassword`) with
+`osslsigncode` on `PATH`. A certificate that does not validate as trusted fails
+the build; a self-signed one makes Windows and browser warnings worse, not
+better. Because the project is GPL-3.0 open source, it can apply for free code
+signing through the SignPath Foundation.
+
 ### macOS (Apple Silicon, macOS 14+)
 
 Download `OpenAudioBooks-<version>-mac.dmg` from the releases page, open it,

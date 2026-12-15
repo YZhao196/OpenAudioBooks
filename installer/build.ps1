@@ -5,8 +5,19 @@
   into installer\vendor (cached; ignored by git) so the setup needs no
   system-wide prerequisites.
 
+  Optional Authenticode signing: pass -Pfx and -PfxPassword, or set
+  OPENAUDIOBOOKS_SIGN_PFX and OPENAUDIOBOOKS_SIGN_PFX_PASSWORD, with a
+  CA-issued code-signing certificate and osslsigncode on PATH. Without one the
+  installer stays unsigned; a certificate that does not validate as trusted
+  fails the build.
+
   Usage: powershell -ExecutionPolicy Bypass -File installer\build.ps1
 #>
+
+param(
+  [string]$Pfx = $env:OPENAUDIOBOOKS_SIGN_PFX,
+  [string]$PfxPassword = $env:OPENAUDIOBOOKS_SIGN_PFX_PASSWORD
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -70,6 +81,34 @@ try {
 
   $output = Join-Path $root "dist\OpenAudioBooks-$version-setup.exe"
   if (-not (Test-Path $output)) { throw "Expected $output but it was not created." }
+
+  if (-not $Pfx) {
+    Write-Host 'No signing certificate set (OPENAUDIOBOOKS_SIGN_PFX): the installer is unsigned.' -ForegroundColor Yellow
+  } else {
+    if (-not (Test-Path -LiteralPath $Pfx)) { throw "Signing certificate not found: $Pfx" }
+    if (-not $PfxPassword) { throw 'Set -PfxPassword or OPENAUDIOBOOKS_SIGN_PFX_PASSWORD for the certificate.' }
+    $ossl = (Get-Command osslsigncode.exe -ErrorAction SilentlyContinue).Source
+    if (-not $ossl) {
+      throw 'osslsigncode was not found on PATH. Install it (scoop install osslsigncode) to sign the installer.'
+    }
+    $signed = "$output.signed"
+    $base = @('sign', '-pkcs12', $Pfx, '-pass', $PfxPassword, '-n', 'OpenAudioBooks',
+              '-i', 'https://github.com/YZhao196/OpenAudioBooks', '-h', 'sha256')
+    & $ossl @base -t 'http://timestamp.digicert.com' -in $output -out $signed
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning 'Timestamping failed; signing without a timestamp.'
+      & $ossl @base -in $output -out $signed
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed with exit code $LASTEXITCODE." }
+    $sig = Get-AuthenticodeSignature -LiteralPath $signed
+    if ($sig.Status -ne 'Valid') {
+      Remove-Item -LiteralPath $signed -Force -ErrorAction SilentlyContinue
+      throw "The signing certificate is not trusted ($($sig.Status)): $($sig.StatusMessage) Use a CA-issued code-signing certificate; a self-signed signature makes the download warnings worse."
+    }
+    Move-Item -LiteralPath $signed -Destination $output -Force
+    Write-Host 'Installer signed.' -ForegroundColor Green
+  }
+
   $size = [math]::Round((Get-Item $output).Length / 1MB, 1)
   Write-Host ""
   Write-Host "Installer ready: $output ($size MB)" -ForegroundColor Green
