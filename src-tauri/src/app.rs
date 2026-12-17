@@ -106,16 +106,7 @@ impl AppContext {
         let _ = std::fs::create_dir_all(&preview_dir);
         let _ = std::fs::create_dir_all(&jobs_dir);
         let _ = std::fs::create_dir_all(&tts_tmp);
-        if let Ok(entries) = std::fs::read_dir(&book_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
-        }
+        // Never delete uploaded-book files at startup: they are the user's data. Orphans are cleared on request (Settings → Storage).
         let jobs = Jobs::new();
         jobs.load_jobs();
         let ctx = Arc::new(AppContext {

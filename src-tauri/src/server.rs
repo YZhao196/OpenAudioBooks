@@ -18,7 +18,7 @@ use axum::{Json, Router};
 use bytes::Bytes;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -525,6 +525,17 @@ async fn api_storage_temp(State(ctx): State<Arc<AppContext>>) -> Response {
                 std::fs::remove_file(&path).is_ok()
             };
             if ok {
+                removed += 1;
+            }
+        }
+    }
+    // Uploaded-book copies whose upload is no longer open (e.g. left from a previous run).
+    if let Ok(entries) = std::fs::read_dir(data_dir().join("books")) {
+        let open: HashSet<String> = ctx.books.lock().unwrap().keys().cloned().collect();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if path.is_file() && !open.contains(id) && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
         }
