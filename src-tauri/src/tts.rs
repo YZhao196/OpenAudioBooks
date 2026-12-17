@@ -111,28 +111,56 @@ pub async fn voices(all: bool) -> Result<Vec<Value>, TtsError> {
     }
 }
 
+/// Longest a request waits for the engine's single synth slot before giving up.
+const MAX_BUSY_WAIT: Duration = Duration::from_secs(10 * 60);
+
 pub async fn synthesize(
     text: &str,
     voice: &str,
     speed: f64,
     align: bool,
 ) -> Result<SynthesizeResult, TtsError> {
-    let url = format!("{}/synthesize", service_url());
+    synthesize_at(&service_url(), text, voice, speed, align, MAX_BUSY_WAIT).await
+}
+
+async fn synthesize_at(
+    base_url: &str,
+    text: &str,
+    voice: &str,
+    speed: f64,
+    align: bool,
+    max_busy_wait: Duration,
+) -> Result<SynthesizeResult, TtsError> {
+    let url = format!("{base_url}/synthesize");
+    let waiting_since = std::time::Instant::now();
     let client = reqwest::Client::new();
     let body = json!({ "text": text, "voice": voice, "speed": speed, "align": align });
-    let request = auth_headers(
-        client
-            .post(&url)
-            .header("content-type", "application/json")
-            .timeout(Duration::from_secs(15 * 60)),
-    )
-    .json(&body);
-    let res = request
+    // The engine has one synth slot and answers 429 while busy (jobs, previews, or an abandoned request
+    // still finishing), so wait for it instead of failing. Callers cancel by dropping this future.
+    let (status, data) = loop {
+        let res = auth_headers(
+            client
+                .post(&url)
+                .header("content-type", "application/json")
+                .timeout(Duration::from_secs(15 * 60)),
+        )
+        .json(&body)
         .send()
         .await
         .map_err(|_| TtsError::new("Lost contact with the Kokoro engine. Restart the app and try again."))?;
-    let status = res.status();
-    let data: Value = res.json().await.unwrap_or_else(|_| json!({}));
+        let status = res.status();
+        if status.as_u16() == 429 {
+            if waiting_since.elapsed() >= max_busy_wait {
+                return Err(TtsError::with_status(
+                    "The speech engine stayed busy. Try again shortly.",
+                    429,
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        }
+        break (status, res.json::<Value>().await.unwrap_or_else(|_| json!({})));
+    };
     if !status.is_success() {
         let message = data
             .get("error")
@@ -174,4 +202,37 @@ pub async fn synthesize(
             .cloned()
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // A fake engine that always answers 429 must make synthesize give up, not hang.
+    #[tokio::test]
+    async fn busy_engine_times_out_instead_of_hanging() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let body = r#"{"error":"busy"}"#;
+                    let reply = format!(
+                        "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        let started = std::time::Instant::now();
+        let result = synthesize_at(&format!("http://{addr}"), "hi", "af_heart", 1.0, false, Duration::from_millis(1200)).await;
+        let err = result.err().expect("should fail");
+        assert_eq!(err.status, 429);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }

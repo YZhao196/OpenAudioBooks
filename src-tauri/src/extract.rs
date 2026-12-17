@@ -1388,11 +1388,14 @@ fn build_book(raw: RawBook, filename: &str) -> Result<Book, ExtractError> {
         })
         .collect();
     if total_chars > MAX_CHARS {
-        return Err(ExtractError::new(format!(
-            "This book is too large ({}k characters). The limit is {}k.",
-            (total_chars as f64 / 1000.0).round() as usize,
-            MAX_CHARS / 1000
-        )));
+        return Err(ExtractError::with_status(
+            format!(
+                "This book is too large ({}k characters). The limit is {}k.",
+                (total_chars as f64 / 1000.0).round() as usize,
+                MAX_CHARS / 1000
+            ),
+            413,
+        ));
     }
     if built.len() == 1 {
         warnings.push("Only one chapter was detected, so the whole book will be read as a single chapter.".into());

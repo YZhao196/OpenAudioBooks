@@ -9,6 +9,7 @@ audiobook and the word-seek timeline.
 import argparse
 import errno
 import hmac
+import importlib.util
 import json
 import logging
 import os
@@ -239,6 +240,17 @@ for voice_id, name, gender, locale, locale_name, model in PIPER_ROWS:
     )
 
 VOICE_IDS = {voice["id"]: voice for voice in VOICES}
+
+# Kokoro's Japanese and Mandarin front ends need extra packages that are not in the
+# hash-locked install, so those voices are hidden (and refused) until they are present.
+LANG_REQUIRES = {
+    "j": ("pyopenjtalk",),
+    "z": ("ordered_set", "jieba", "pypinyin", "cn2an", "pypinyin_dict"),
+}
+
+
+def language_supported(lang_code):
+    return all(importlib.util.find_spec(m) is not None for m in LANG_REQUIRES.get(lang_code, ()))
 
 _pipelines = {}
 _pipeline_lock = threading.Lock()
@@ -628,6 +640,8 @@ def synthesize(text, voice_id, speed, align=True):
         return synthesize_piper(text, voice, speed, align)
 
     lang_code = voice["langCode"]
+    if not language_supported(lang_code):
+        raise ValueError(f"{voice['localeName']} voices are not available in this install.")
 
     with _synth_lock:
         pipeline = get_pipeline(lang_code)
@@ -762,7 +776,8 @@ class Handler(BaseHTTPRequestHandler):
             available = []
             for voice in VOICES:
                 if voice.get("engine") != "piper":
-                    available.append(voice)
+                    if language_supported(voice["langCode"]):
+                        available.append(voice)
                     continue
                 downloaded = (DATA_DIR / "piper" / f"{voice['model']}.onnx").exists()
                 if not downloaded and not include_all:

@@ -724,6 +724,8 @@ async fn api_voice_preview(
                         return err(500, "Something went wrong on the server.");
                     }
                 }
+                // The engine's 4xx messages are user-facing ("Unknown voice", "not available in this install").
+                Err(e) if (400..500).contains(&e.status) => return err(e.status, scrub_paths(&e.message)),
                 Err(_) => return err(500, "Something went wrong on the server."),
             }
         }
@@ -984,7 +986,8 @@ async fn api_create_job(
             seconds += chapter.seconds;
         }
     }
-    let speed = body.get("speed").and_then(Value::as_f64).unwrap_or(1.0);
+    // Same range the engine and the voice preview enforce, so the stored job shows the speed actually used.
+    let speed = body.get("speed").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0).clamp(0.5, 2.0);
     let job = match ctx.jobs.create_job(&entry.book, &chapters, &voice, speed) {
         Ok(job) => job,
         Err(error) => return err(error.status, scrub_paths(&error.message)),

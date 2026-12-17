@@ -72,6 +72,16 @@ service.ALLOW_NO_TOKEN = True
 check("explicit development flag allows no-token mode", service._token_configured_or_exit() is None)
 check("token check allows no-token mode only with the flag", service.Handler._require_token(FakeHandler()) is True)
 
+check("English is always supported", service.language_supported("a") is True)
+service.LANG_REQUIRES["q"] = ("definitely_not_installed_pkg",)
+check("a language with a missing package is unsupported", service.language_supported("q") is False)
+if not service.language_supported("j"):
+    try:
+        service.synthesize("hello", "jf_alpha", 1.0, False)
+        check("unsupported-language voice is refused with a clear error", False)
+    except ValueError as exc:
+        check("unsupported-language voice is refused with a clear error", "not available" in str(exc))
+
 if failures:
     print("\n%d probe(s) failed." % failures)
     sys.exit(1)
