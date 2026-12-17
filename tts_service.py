@@ -26,6 +26,8 @@ from urllib.parse import urlsplit
 # Hugging Face links cache snapshots with symlinks. On Windows those can
 # transiently fail to open (Errno 22) while the cache is being rewritten, so
 # keep plain copies there. Must be set before huggingface_hub is imported.
+# No usage telemetry from huggingface_hub (the app is local-only; model downloads are the one exception).
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 if os.name == "nt":
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -64,6 +66,8 @@ TOKEN = _load_token()
 # silent default when no token happens to exist.
 ALLOW_NO_TOKEN = (os.environ.get("TTS_ALLOW_NO_TOKEN") or "").strip() == "1"
 MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_TEXT_CHARS = 20000  # the app sends chunks of at most 8000
+MAX_CONNECTIONS = 32
 RATE_LIMIT = 120
 RATE_WINDOW = 60.0
 
@@ -381,7 +385,7 @@ def preload():
 
 
 def sweep_temp_files():
-    cutoff = time.time() - 3600
+    cutoff = time.time() - 900
     for path in TMP_DIR.glob("*.wav"):
         try:
             if path.stat().st_mtime < cutoff:
@@ -628,6 +632,8 @@ def synthesize(text, voice_id, speed, align=True):
     text = str(text or "").strip()
     if not text:
         raise ValueError("No text to synthesize.")
+    if len(text) > MAX_TEXT_CHARS:
+        raise ValueError("That text is too long for one request.")
 
     try:
         speed = float(speed)
@@ -699,6 +705,28 @@ def synthesize(text, voice_id, speed, align=True):
     }
 
 
+class CappedServer(ThreadingHTTPServer):
+    """Refuses new connections beyond MAX_CONNECTIONS so stalled clients cannot exhaust threads."""
+
+    _slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "KokoroService/1.0"
     timeout = 120  # seconds; bounds slow/stalled local clients
@@ -730,7 +758,8 @@ class Handler(BaseHTTPRequestHandler):
             # developer explicitly set TTS_ALLOW_NO_TOKEN=1.
             return ALLOW_NO_TOKEN
         provided = self.headers.get("X-TTS-Token", "")
-        if hmac.compare_digest(str(provided), str(TOKEN)):
+        # Compare bytes: compare_digest raises TypeError on non-ASCII str.
+        if hmac.compare_digest(str(provided).encode("utf-8", "replace"), str(TOKEN).encode("utf-8", "replace")):
             return True
         payload = {"error": "Unauthorized."}
         if expose_pid:
@@ -843,7 +872,7 @@ def main():
     _kokoro_device = detect_kokoro_device()
     print(f"[kokoro] device: {_kokoro_device}", flush=True)
     sweep_temp_files()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = CappedServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"[kokoro] listening on http://{args.host}:{args.port}", flush=True)
     print(f"[kokoro] model {MODEL_ID} (82M) · {len(VOICES)} voices · {SAMPLE_RATE} Hz", flush=True)

@@ -11,3 +11,6 @@ installer/vendor/
 src-tauri/target/
 src-tauri/resources/pdfium/
 src-tauri/gen/
+
+# local security checklist (not committed)
+Vulnerability-Checklist.md

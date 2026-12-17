@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 
 const PREVIEW_TEXT: &str = "Hello. This is how this voice will read your book.";
 const MAX_ACTIVE_UPLOADS: usize = 2;
+const MAX_OPEN_BOOKS: usize = 50;
 const MAX_UPLOAD_BUFFER_BYTES: usize = 200 * 1024 * 1024;
 const MAX_ACTIVE_JOBS: usize = 2;
 const MAX_PREVIEW_FILES: usize = 200;
@@ -56,14 +57,29 @@ fn handle_job_result<T>(result: Result<T, JobError>, ok: impl FnOnce(T) -> Value
 /* --------------------------------------------------------------- request guard */
 
 fn hostname_of(host_header: &str) -> String {
+    // Strict authority parse: host plus an optional all-digit port. Userinfo ("@"),
+    // junk after the port or a second colon make it fail closed (empty string).
     let trimmed = host_header.trim();
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
-            return rest[..end].to_lowercase();
+    let (host, rest) = if let Some(inner) = trimmed.strip_prefix('[') {
+        match inner.find(']') {
+            Some(end) => (&inner[..end], &inner[end + 1..]),
+            None => return String::new(),
         }
-        return String::new();
+    } else {
+        match trimmed.split_once(':') {
+            Some((h, _)) => (h, &trimmed[h.len()..]),
+            None => (trimmed, ""),
+        }
+    };
+    let port_ok = rest.is_empty()
+        || (rest.starts_with(':') && rest.len() > 1 && rest.len() <= 6 && rest[1..].bytes().all(|b| b.is_ascii_digit()));
+    let host_ok = !host.is_empty()
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':');
+    if port_ok && host_ok {
+        host.to_lowercase()
+    } else {
+        String::new()
     }
-    trimmed.split(':').next().unwrap_or("").to_lowercase()
 }
 
 fn is_loopback_host(host_header: &str) -> bool {
@@ -322,7 +338,13 @@ async fn static_handler(State(_ctx): State<Arc<AppContext>>, req: Request) -> Re
     }
     let raw_path = percent_decode_str(req.uri().path());
     let relative = raw_path.trim_start_matches('/');
-    if relative.split('/').any(|seg| seg == ".." || seg.contains('\\')) {
+    // Only plain path segments: no "..", backslashes, or ":" (drive letters like C:, NTFS streams).
+    // A drive-prefixed segment would make Path::join replace the public dir on Windows.
+    if relative.split('/').any(|seg| seg == ".." || seg.contains('\\') || seg.contains(':'))
+        || std::path::Path::new(relative)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
         return err(404, "Not found.");
     }
     let base = public_dir();
@@ -535,7 +557,15 @@ async fn api_storage_temp(State(ctx): State<Arc<AppContext>>) -> Response {
         for entry in entries.flatten() {
             let path = entry.path();
             let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            if path.is_file() && !open.contains(id) && std::fs::remove_file(&path).is_ok() {
+            let ours = path.extension().and_then(|e| e.to_str()) == Some("pdf") && uuid::Uuid::parse_str(id).is_ok();
+            // A copy written moments ago may belong to an upload that isn't registered yet.
+            let fresh = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .map_or(true, |age| age < std::time::Duration::from_secs(120));
+            if ours && !fresh && path.is_file() && !open.contains(id) && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
         }
@@ -784,26 +814,42 @@ fn is_allowed_upload_type(headers: &HeaderMap) -> bool {
     UPLOAD_CONTENT_TYPES.contains(&content_type.as_str())
 }
 
-async fn upload_gate(State(ctx): State<Arc<AppContext>>, req: Request, next: Next) -> Response {
-    let active = ctx.upload_active.load(Ordering::SeqCst);
-    if active >= MAX_ACTIVE_UPLOADS {
-        return err(429, "Too many uploads in progress. Try again shortly.");
+/// Releases the upload slot even when the client disconnects and the handler future is dropped.
+struct UploadSlot {
+    ctx: Arc<AppContext>,
+    declared: usize,
+}
+
+impl Drop for UploadSlot {
+    fn drop(&mut self) {
+        self.ctx.upload_active.fetch_sub(1, Ordering::SeqCst);
+        let _ = self.ctx.upload_bytes.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+            Some(v.saturating_sub(self.declared))
+        });
     }
+}
+
+async fn upload_gate(State(ctx): State<Arc<AppContext>>, req: Request, next: Next) -> Response {
     let declared = req
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    if declared > 0 && ctx.upload_bytes.load(Ordering::SeqCst) + declared > MAX_UPLOAD_BUFFER_BYTES {
+    // Reserve atomically, then roll back if over the limits (no check-then-act gap).
+    let prev = ctx.upload_active.fetch_add(1, Ordering::SeqCst);
+    let prev_bytes = ctx.upload_bytes.fetch_add(declared, Ordering::SeqCst);
+    let slot = UploadSlot { ctx: ctx.clone(), declared };
+    if prev >= MAX_ACTIVE_UPLOADS {
+        drop(slot);
+        return err(429, "Too many uploads in progress. Try again shortly.");
+    }
+    if declared > 0 && prev_bytes + declared > MAX_UPLOAD_BUFFER_BYTES {
+        drop(slot);
         return err(429, "Too much upload data is being processed at once. Try again shortly.");
     }
-    ctx.upload_active.fetch_add(1, Ordering::SeqCst);
-    ctx.upload_bytes.fetch_add(declared, Ordering::SeqCst);
     let res = next.run(req).await;
-    ctx.upload_active.fetch_sub(1, Ordering::SeqCst);
-    let current = ctx.upload_bytes.load(Ordering::SeqCst);
-    ctx.upload_bytes.fetch_sub(declared.min(current), Ordering::SeqCst);
+    drop(slot);
     res
 }
 
@@ -844,6 +890,9 @@ async fn api_upload_book(
             return err(422, "Could not read this file. Check that it is a supported, valid ebook.");
         }
     };
+    if ctx.books.lock().unwrap().len() >= MAX_OPEN_BOOKS {
+        return err(429, "Too many books are open. Generate or wait for older uploads to expire (about 2 hours).");
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let mut file: Option<PathBuf> = None;
     if book.format == "PDF" {
@@ -1368,3 +1417,21 @@ pub fn noop_context() -> Arc<AppContext> {
 }
 
 
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn loopback_host_is_parsed_strictly() {
+        for ok in ["127.0.0.1:4173", "localhost:4173", "LOCALHOST", "[::1]:80", "127.0.0.1"] {
+            assert!(is_loopback_host(ok), "{ok} should pass");
+        }
+        for bad in [
+            "127.0.0.1:4173@evil.com", "evil.com", "127.0.0.1.evil.com", "localhost:80x", "127.0.0.1:",
+            "user@127.0.0.1", "", "[::1", "localhost/", "0.0.0.0", "127.0.0.1:4173 evil.com",
+        ] {
+            assert!(!is_loopback_host(bad), "{bad:?} should be rejected");
+        }
+    }
+}

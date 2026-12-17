@@ -254,6 +254,16 @@ pub fn html_headings(html: &str) -> Vec<HtmlHeading> {
         }
     }
     found.sort_by_key(|f| f.0);
+    // Drop headings nested inside or overlapping an earlier one (e.g. <h1>a<h2>b</h2></h1>);
+    // callers slice html[end..next.start], which would panic on overlap.
+    let mut last_end = 0usize;
+    found.retain(|f| {
+        if f.0 < last_end {
+            return false;
+        }
+        last_end = f.1;
+        true
+    });
     found
         .into_iter()
         .enumerate()
@@ -968,26 +978,27 @@ fn remove_rtf_groups(rtf: &str) -> String {
     let mut index = 0usize;
     while index < chars.len() {
         if chars[index] == '{' {
-            let mut depth = 0i32;
-            let mut end = index;
-            while end < chars.len() {
-                if chars[end] == '{' {
-                    depth += 1;
-                } else if chars[end] == '}' {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
+            // Decide from the first few characters only; scanning to the matching brace for every
+            // '{' was quadratic on input like "{{{{{...". A skipped group is scanned once.
+            let head: String = chars[index + 1..].iter().take(64).collect();
+            let head = head.trim_start();
+            if head.starts_with("\\*") || dest.is_match(head) {
+                let mut depth = 0i32;
+                let mut end = index;
+                while end < chars.len() {
+                    if chars[end] == '{' {
+                        depth += 1;
+                    } else if chars[end] == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if chars[end] == '\\' {
+                        end += 1;
                     }
-                } else if chars[end] == '\\' {
                     end += 1;
                 }
-                end += 1;
-            }
-            let end_clamped = end.min(chars.len().saturating_sub(1));
-            let group: String = chars[index..=end_clamped].iter().collect();
-            let head = group[1..].trim_start();
-            if head.starts_with("\\*") || dest.is_match(head) {
-                index = end_clamped + 1;
+                index = end.min(chars.len().saturating_sub(1)) + 1;
                 continue;
             }
         }
@@ -1516,6 +1527,22 @@ pub async fn extract_book(buffer: &[u8], filename: &str) -> Result<Book, Extract
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_headings_do_not_panic() {
+        let html = "<h1>a<h2>b</h2>c</h1><p>body text here</p><h2>two</h2><p>more</p>";
+        let _ = split_html_by_headings(html);
+        let heads = html_headings(html);
+        assert!(heads.windows(2).all(|w| w[0].end <= w[1].start));
+    }
+
+    #[test]
+    fn rtf_with_many_open_braces_is_linear() {
+        let rtf = format!("{{\\rtf1 {}hello", "{".repeat(200_000));
+        let started = std::time::Instant::now();
+        let _ = remove_rtf_groups(&rtf);
+        assert!(started.elapsed().as_secs() < 5, "remove_rtf_groups is quadratic again");
+    }
 
     #[test]
     fn html_text_and_entities() {

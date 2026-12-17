@@ -146,8 +146,12 @@ if (-not $gpu) {
   & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $directmlRequirements --quiet
   if ($LASTEXITCODE -ne 0) {
     Write-Host '  DirectML is unavailable; restoring the CPU build.' -ForegroundColor Yellow
-    & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 `
-      "onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72" --quiet
+    # --hash is only valid inside a requirements file, not as a command-line requirement.
+    $cpuRequirement = Join-Path $env:TEMP 'onnxruntime-cpu-requirement.txt'
+    'onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72' |
+      Set-Content -Path $cpuRequirement -Encoding ascii
+    & $venvPython -m pip install --require-hashes --no-deps --retries 5 --timeout 60 -r $cpuRequirement --quiet
+    Remove-Item $cpuRequirement -ErrorAction SilentlyContinue
   }
 }
 Write-Host '  Fast voices are downloaded from the app when you first pick one.'

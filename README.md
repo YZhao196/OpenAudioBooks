@@ -193,8 +193,9 @@ Upload `samples/the-lantern-at-low-tide.txt` to try the flow.
 - **Storage:** generated files and job records live in `data/jobs/<id>/`. Book
   text and word timelines are stored with each job, so the library still works
   after the source file is gone. Uploaded PDFs stay in `data/books/` for page
-  previews while the upload is open, and voice samples are cached in
-  `data/previews/`.
+  previews and persist across restarts until you press **Clear temporary
+  audio**, which also removes leftover upload copies (UUID-named PDFs whose
+  upload is no longer open). Voice samples are cached in `data/previews/`.
 
 ## Engine
 
@@ -223,6 +224,15 @@ A 1,120-page PDF Bible has been tested end to end: 4.3M characters, 242
 page-group chapters, about 7 seconds to extract. The source's typesetting can
 leave a few syllable spaces or broken proper names in the text; the content
 pass and PDF layout reconstruction handle the bulk of it.
+
+## Network use and privacy
+
+Book text never leaves your computer. The app contacts the internet only to
+check GitHub for a new release (`api.github.com`, on start and every six
+hours; there is no opt-out toggle yet), to download the installer when you
+choose **Update now**, and to download speech models and voices from Hugging
+Face and the Piper voice host when you first need them. The Hugging Face
+client's usage telemetry is disabled.
 
 ## Updates
 

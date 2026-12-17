@@ -64,8 +64,8 @@ pub fn status(ctx: &Arc<AppContext>) -> Value {
     json!({
         "needsSetup": needs_runtime_setup(),
         "phase": if state.phase.is_empty() { "idle" } else { &state.phase },
-        "logs": state.logs.iter().cloned().collect::<Vec<_>>(),
-        "error": state.error,
+        "logs": state.logs.iter().map(|l| crate::sanitize::scrub_paths(l)).collect::<Vec<_>>(),
+        "error": crate::sanitize::scrub_paths(&state.error),
     })
 }
 

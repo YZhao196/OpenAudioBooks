@@ -17,6 +17,20 @@ requirements for the combined distribution.
 | pdfjs-dist (browser PDF page previews) | Apache-2.0 | https://github.com/mozilla/pdf.js |
 | word-list (embedded English dictionary, Rust) | MIT (data: various) | https://github.com/sindresorhus/word-list |
 
+| Inter (UI font, `public/assets/fonts/inter-latin.woff2`) | SIL OFL 1.1 | https://github.com/rsms/inter |
+| Rust crates `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors` (via Tauri) | MPL-2.0 (source unmodified) | https://crates.io/ |
+| Rust crates `icu_*`, `zerovec`, `yoke` and related (via `url`) | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+
+Other Rust dependencies are MIT, Apache-2.0 or similar permissive licences;
+`cargo metadata` in `src-tauri` lists them all.
+
+## Bundled in the macOS DMG
+
+The macOS build uses the same Tauri shell, PDFium (arm64), ffmpeg (npm package
+`@ffmpeg-installer/darwin-arm64`, GPL build), CPython and pdfjs-dist as above.
+Its speech packages are installed on first run from PyPI per
+`requirements-tts-mac.txt` (same licences as the PyPI table below).
+
 ## Installed from PyPI
 
 | Component | License | Source |

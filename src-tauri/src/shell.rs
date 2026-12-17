@@ -253,10 +253,16 @@ pub fn run() {
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .hidden_title(true);
             }
-            let navigation_base = format!("http://127.0.0.1:{port}");
             let builder = builder.on_navigation(move |url| {
                 let text = url.as_str();
-                if text.starts_with(&navigation_base) {
+                // Exact origin match: a string prefix would accept http://127.0.0.1:{port}9 or
+                // http://127.0.0.1:{port}@evil.com/.
+                if url.scheme() == "http"
+                    && url.host_str() == Some("127.0.0.1")
+                    && url.port() == Some(port)
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                {
                     return true;
                 }
                 if url.scheme() == "http" || url.scheme() == "https" {

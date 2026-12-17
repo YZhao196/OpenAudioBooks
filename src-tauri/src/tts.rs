@@ -77,6 +77,12 @@ fn contained_tts_file(value: &str) -> Result<PathBuf, TtsError> {
     if target_cmp == root_cmp || !target_cmp.starts_with(&prefix) {
         return Err(TtsError::new("The speech engine returned an unexpected audio path."));
     }
+    // Also compare real paths so a link planted inside tts-tmp cannot point outside it.
+    if let (Ok(real_root), Ok(real_file)) = (std::fs::canonicalize(&root), std::fs::canonicalize(&resolved)) {
+        if !real_file.starts_with(&real_root) {
+            return Err(TtsError::new("The speech engine returned an unexpected audio path."));
+        }
+    }
     Ok(resolved)
 }
 

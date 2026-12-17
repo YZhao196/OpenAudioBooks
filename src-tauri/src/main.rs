@@ -78,7 +78,12 @@ fn main() {
         if let Some(dir) = arg_value("--data-dir") {
             std::env::set_var("OPEN_AUDIOBOOKS_DATA", dir);
         }
-        let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let mut host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        // The API has no login; the Host check is not a network control. Never listen beyond loopback.
+        if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]") {
+            eprintln!("Ignoring HOST={host}: the app only listens on loopback (127.0.0.1).");
+            host = "127.0.0.1".into();
+        }
         let port = arg_value("--port")
             .and_then(|v| v.parse::<u16>().ok())
             .or_else(|| std::env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok()))

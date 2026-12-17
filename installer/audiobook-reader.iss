@@ -71,6 +71,13 @@ Name: "{group}\Open data folder"; Filename: "{userappdata}\OpenAudioBooks\data"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\OpenAudioBooks.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
+[UninstallDelete]
+; Created by install.ps1 after setup, so the uninstaller does not know about them otherwise.
+Type: filesandordirs; Name: "{app}\.venv"
+Type: filesandordirs; Name: "{app}\runtime"
+Type: filesandordirs; Name: "{app}\__pycache__"
+Type: files; Name: "{app}\install.log"
+
 [Run]
 ; Intentionally runs in silent mode too so one-click updates relaunch the app.
 Filename: "{app}\OpenAudioBooks.exe"; Description: "Start {#MyAppName}"; Flags: postinstall nowait

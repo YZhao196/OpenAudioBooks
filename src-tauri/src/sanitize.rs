@@ -11,7 +11,10 @@ pub fn scrub_paths(value: &str) -> String {
         Regex::new(r#"(^|[^A-Za-z0-9])[A-Za-z]:[\\/](?:[^\\/:*?"<>|\r\n]+[\\/])*[^\\/:*?"<>|\r\n]*"#)
             .unwrap()
     });
-    let text = win.replace_all(value, "${1}[path]").to_string();
+    static UNC: OnceLock<Regex> = OnceLock::new();
+    let unc = UNC.get_or_init(|| Regex::new(r#"\\\\[^\\/\s"'<>|]+(?:\\[^\\\r\n"'<>|]+)+"#).unwrap());
+    let text = unc.replace_all(value, "[path]").to_string();
+    let text = win.replace_all(&text, "${1}[path]").to_string();
     let posix = POSIX.get_or_init(|| {
         Regex::new(r#"(^|[\s"'(=])/(?:[^/\s"'<>|]+/)+[^/\s"'<>|]*"#).unwrap()
     });

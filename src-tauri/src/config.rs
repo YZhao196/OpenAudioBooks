@@ -94,9 +94,21 @@ pub fn write_token_file() {
     let dir = data_dir();
     let _ = fs::create_dir_all(&dir);
     let file = dir.join("tts-token");
-    if let Ok(mut f) = fs::File::create(&file) {
-        use std::io::Write;
-        let _ = f.write_all(tts_token().as_bytes());
+    // Create empty and owner-only first, restrict, then write the secret: it is never on disk
+    // under default permissions.
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let handle = opts.open(&file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
     }
     #[cfg(windows)]
     {
@@ -123,6 +135,10 @@ pub fn write_token_file() {
                 }
             }
         }
+    }
+    if let Ok(mut f) = handle {
+        use std::io::Write;
+        let _ = f.write_all(tts_token().as_bytes());
     }
 }
 

@@ -199,7 +199,11 @@ impl Engine {
             return false;
         }
         match Self::command_line_of(pid) {
-            Some(cmdline) => cmdline.to_lowercase().contains("tts_service.py"),
+            Some(cmdline) => {
+                // Our own script path, not any process that merely mentions tts_service.py.
+                let norm = |s: &str| s.to_lowercase().replace('/', "\\");
+                norm(&cmdline).contains(&norm(&root_dir().join("tts_service.py").to_string_lossy()))
+            }
             None => false,
         }
     }
