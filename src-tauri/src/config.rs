@@ -94,8 +94,8 @@ pub fn write_token_file() {
     let dir = data_dir();
     let _ = fs::create_dir_all(&dir);
     let file = dir.join("tts-token");
-    // Create empty and owner-only first, restrict, then write the secret: it is never on disk
-    // under default permissions.
+    // Create the file owner-only (unix) or empty-then-ACL'd (Windows) before the secret is written.
+    // If hardening fails on Windows a warning is logged and the token is still written.
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -107,7 +107,6 @@ pub fn write_token_file() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
     }
     #[cfg(windows)]

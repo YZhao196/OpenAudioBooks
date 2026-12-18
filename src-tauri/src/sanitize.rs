@@ -32,6 +32,7 @@ mod tests {
             "ffmpeg failed: [path]"
         );
         assert_eq!(scrub_paths("error at /home/me/secret.wav"), "error at [path]");
+        assert_eq!(scrub_paths("open failed: \\\\server\\share\\a.wav"), "open failed: [path]");
         assert_eq!(
             scrub_paths("http://127.0.0.1:8765/health stays"),
             "http://127.0.0.1:8765/health stays"

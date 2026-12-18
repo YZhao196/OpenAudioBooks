@@ -199,11 +199,7 @@ impl Engine {
             return false;
         }
         match Self::command_line_of(pid) {
-            Some(cmdline) => {
-                // Our own script path, not any process that merely mentions tts_service.py.
-                let norm = |s: &str| s.to_lowercase().replace('/', "\\");
-                norm(&cmdline).contains(&norm(&root_dir().join("tts_service.py").to_string_lossy()))
-            }
+            Some(cmdline) => cmdline_runs_script(&cmdline, &root_dir().join("tts_service.py").to_string_lossy()),
             None => false,
         }
     }
@@ -517,5 +513,26 @@ impl Engine {
         if let Some(pid) = pid {
             Self::kill_pid(pid).await;
         }
+    }
+}
+
+/// True when a process command line runs exactly our script, not any process that merely
+/// mentions tts_service.py. Case and slash direction are ignored.
+fn cmdline_runs_script(cmdline: &str, script: &str) -> bool {
+    let norm = |s: &str| s.to_lowercase().replace('/', "\\");
+    norm(cmdline).contains(&norm(script))
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::cmdline_runs_script;
+
+    #[test]
+    fn matches_only_our_script_path() {
+        let script = "C:\\Apps\\OpenAudioBooks\\tts_service.py";
+        assert!(cmdline_runs_script("\"python.exe\" C:\\Apps\\OpenAudioBooks\\tts_service.py --port 8765", script));
+        assert!(cmdline_runs_script("python c:/apps/openaudiobooks/tts_service.py", script));
+        assert!(!cmdline_runs_script("python D:\\other\\tts_service.py", script));
+        assert!(!cmdline_runs_script("notepad tts_service.py", script));
     }
 }

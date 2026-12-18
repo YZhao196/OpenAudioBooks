@@ -18,6 +18,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
 $root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 Set-Location $root
 [Environment]::CurrentDirectory = $root

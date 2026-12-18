@@ -72,6 +72,29 @@ service.ALLOW_NO_TOKEN = True
 check("explicit development flag allows no-token mode", service._token_configured_or_exit() is None)
 check("token check allows no-token mode only with the flag", service.Handler._require_token(FakeHandler()) is True)
 
+class AsciiHandler:
+    headers = {"X-TTS-Token": "caf\u00e9"}
+
+    def send_json(self, status, payload):
+        self.status = status
+
+
+service.TOKEN = "secret"
+service.ALLOW_NO_TOKEN = False
+handler = AsciiHandler()
+try:
+    allowed = service.Handler._require_token(handler)
+except TypeError:
+    allowed = "raised"
+check("non-ASCII token header is rejected with 401, not an exception", allowed is False and handler.status == 401)
+
+try:
+    service.synthesize("a" * (service.MAX_TEXT_CHARS + 1), "af_heart", 1.0)
+except ValueError as exc:
+    check("oversized text is refused", "too long" in str(exc))
+else:
+    check("oversized text is refused", False)
+
 check("English is always supported", service.language_supported("a") is True)
 service.LANG_REQUIRES["q"] = ("definitely_not_installed_pkg",)
 check("a language with a missing package is unsupported", service.language_supported("q") is False)

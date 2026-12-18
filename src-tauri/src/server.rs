@@ -332,6 +332,15 @@ fn mime_for(path: &Path) -> &'static str {
     }
 }
 
+/// Only plain path segments: no "..", backslashes, or ":" (drive letters like C:, NTFS streams).
+/// A drive-prefixed segment would make Path::join replace the public dir on Windows.
+fn is_plain_relative_path(relative: &str) -> bool {
+    !(relative.split('/').any(|seg| seg == ".." || seg.contains('\\') || seg.contains(':'))
+        || std::path::Path::new(relative)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_))))
+}
+
 async fn static_handler(State(_ctx): State<Arc<AppContext>>, req: Request) -> Response {
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return err(404, "Not found.");
@@ -340,11 +349,7 @@ async fn static_handler(State(_ctx): State<Arc<AppContext>>, req: Request) -> Re
     let relative = raw_path.trim_start_matches('/');
     // Only plain path segments: no "..", backslashes, or ":" (drive letters like C:, NTFS streams).
     // A drive-prefixed segment would make Path::join replace the public dir on Windows.
-    if relative.split('/').any(|seg| seg == ".." || seg.contains('\\') || seg.contains(':'))
-        || std::path::Path::new(relative)
-            .components()
-            .any(|c| !matches!(c, std::path::Component::Normal(_)))
-    {
+    if !is_plain_relative_path(relative) {
         return err(404, "Not found.");
     }
     let base = public_dir();
@@ -835,7 +840,8 @@ async fn upload_gate(State(ctx): State<Arc<AppContext>>, req: Request, next: Nex
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(MAX_UPLOAD_BUFFER_BYTES + 1); // a huge declared length must not overflow the counter
     // Reserve atomically, then roll back if over the limits (no check-then-act gap).
     let prev = ctx.upload_active.fetch_add(1, Ordering::SeqCst);
     let prev_bytes = ctx.upload_bytes.fetch_add(declared, Ordering::SeqCst);
@@ -1421,6 +1427,30 @@ pub fn noop_context() -> Arc<AppContext> {
 #[cfg(test)]
 mod guard_tests {
     use super::*;
+
+    #[test]
+    fn static_paths_cannot_escape_public_dir() {
+        for bad in ["C:/Windows/win.ini", "c:\\x", "a/../b", "../x", "/etc/passwd", "a\\b", "x:stream", "./a"] {
+            assert!(!is_plain_relative_path(bad), "{bad:?} should be rejected");
+        }
+        for ok in ["", "app.js", "assets/fonts/inter-latin.woff2", "vendor/pdf.mjs"] {
+            assert!(is_plain_relative_path(ok), "{ok:?} should pass");
+        }
+    }
+
+    #[test]
+    fn upload_slot_is_released_on_drop_even_with_huge_declared_length() {
+        let ctx = noop_context();
+        ctx.upload_active.fetch_add(1, Ordering::SeqCst);
+        ctx.upload_bytes.fetch_add(1000, Ordering::SeqCst);
+        drop(UploadSlot { ctx: ctx.clone(), declared: 1000 });
+        assert_eq!(ctx.upload_active.load(Ordering::SeqCst), 0);
+        assert_eq!(ctx.upload_bytes.load(Ordering::SeqCst), 0);
+        // Saturating release: an over-large release must not wrap below zero.
+        ctx.upload_active.fetch_add(1, Ordering::SeqCst);
+        drop(UploadSlot { ctx: ctx.clone(), declared: usize::MAX });
+        assert_eq!(ctx.upload_bytes.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn loopback_host_is_parsed_strictly() {
