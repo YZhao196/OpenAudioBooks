@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $vendor = Join-Path $PSScriptRoot 'vendor'
 $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
-
+New-Item -ItemType Directory -Force -Path $vendor | Out-Null  # absent on a clean checkout
 Push-Location $root
 try {
   Write-Host 'Building the Rust app (release)…'
