@@ -241,12 +241,20 @@ pub fn pcm_to_wav(pcm: &[u8], sample_rate: u32, channels: u16, bits: u16) -> Vec
     out
 }
 
+/// ffmpeg without a console window popping up on Windows.
+fn ffmpeg_command(ffmpeg: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(ffmpeg);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command
+}
+
 async fn run_ffmpeg(ffmpeg: &str, args: &[String]) -> Result<(), String> {
-    let output = Command::new(ffmpeg)
+    let output = ffmpeg_command(ffmpeg)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .creation_flags(if cfg!(windows) { 0x08000000 } else { 0 })
         .output()
         .await
         .map_err(|error| scrub_paths(&error.to_string()))?;
@@ -303,11 +311,10 @@ pub async fn encode_pcm_to_mp3(
 }
 
 pub async fn ffmpeg_available(ffmpeg: &str) -> bool {
-    Command::new(ffmpeg)
+    ffmpeg_command(ffmpeg)
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(if cfg!(windows) { 0x08000000 } else { 0 })
         .status()
         .await
         .map(|s| s.success())
