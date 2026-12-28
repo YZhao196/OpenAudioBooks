@@ -71,7 +71,7 @@ if [ ! -x "$FFMPEG_CACHE" ]; then
   chmod +x "$FFMPEG_CACHE"
 fi
 
-echo "Bundling Python $PY_VERSION…"
+echo "Bundling Python ${PY_VERSION}…"
 PY_CACHE="$VENDOR/cpython-$PY_VERSION-macos-arm64.tar.gz"
 if [ ! -f "$PY_CACHE" ]; then
   curl -fL --retry 3 --connect-timeout 20 -o "$PY_CACHE.part" "$PY_URL"
