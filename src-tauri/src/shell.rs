@@ -211,7 +211,7 @@ pub fn run() {
                     }
                 };
                 println!("Audiobook Reader — http://127.0.0.1:{port}");
-                println!("Kokoro engine: {}", config::get().tts_url);
+                println!("Kokoro engine: {}", config::engine_url());
                 if !server_ctx.ffmpeg_available().await {
                     eprintln!("ffmpeg was not found — install it to encode chapters to MP3.");
                 }
@@ -227,11 +227,8 @@ pub fn run() {
                 }
             });
 
-            let url = if needs_setup {
-                format!("http://127.0.0.1:{port}/setup.html")
-            } else {
-                format!("http://127.0.0.1:{port}/")
-            };
+            let page = if needs_setup { "setup.html" } else { "" };
+            let url = format!("http://127.0.0.1:{port}/{page}?key={}", crate::config::api_key());
             let platform = if cfg!(windows) { "win32" } else if cfg!(target_os = "macos") { "darwin" } else { "linux" };
             let shim = desktop_shim(platform);
             let mut builder = tauri::WebviewWindowBuilder::new(

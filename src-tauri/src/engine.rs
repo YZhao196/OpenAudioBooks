@@ -59,7 +59,7 @@ impl Engine {
     }
 
     fn tts_port() -> u16 {
-        let url = config::get().tts_url;
+        let url = config::engine_url();
         url::Url::parse(&url)
             .ok()
             .and_then(|u| u.port())
@@ -67,7 +67,7 @@ impl Engine {
     }
 
     fn local_endpoint() -> bool {
-        config::is_loopback_url(&config::get().tts_url)
+        config::is_loopback_url(&config::engine_url())
     }
 
     fn append_log(&self, chunk: &str) {
@@ -113,7 +113,7 @@ impl Engine {
     }
 
     async fn probe(&self) -> Option<Value> {
-        let url = format!("{}/health", config::get().tts_url.trim_end_matches('/'));
+        let url = format!("{}/health", config::engine_url().trim_end_matches('/'));
         let client = reqwest::Client::new();
         let mut builder = client.get(&url).timeout(Duration::from_millis(2500));
         if Self::local_endpoint() {
@@ -290,7 +290,9 @@ impl Engine {
             .arg("--port")
             .arg(port.to_string())
             .current_dir(root_dir())
-            .stdin(Stdio::null())
+            // The pipe closes when this app dies for any reason, and the engine exits with it.
+            .stdin(Stdio::piped())
+            .env("TTS_EXIT_ON_STDIN_EOF", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env("PYTHONUNBUFFERED", "1")
@@ -345,6 +347,7 @@ impl Engine {
         {
             let engine = self.clone();
             tokio::spawn(async move {
+                let _stdin = child.stdin.take(); // wait() would otherwise close it at once
                 let status = child.wait().await;
                 let mut state = engine.state();
                 if state.pid == Some(pid) {

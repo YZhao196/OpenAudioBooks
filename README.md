@@ -102,9 +102,13 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
 .\.venv\Scripts\python -m pip install --require-hashes -r requirements-tts.txt
 .\.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements-tts-directml.txt
-.\.venv\Scripts\python -m piper.download_voices en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium --data-dir data/piper
+.\.venv\Scripts\python tts_service.py --download-voice en_GB-cori-high en_GB-northern_english_male-medium en_GB-alba-medium en_GB-alan-medium en_US-ryan-high en_US-lessac-medium
 cargo run --manifest-path src-tauri/Cargo.toml -- --server-only
 ```
+
+In server-only mode, open the address it prints (`http://127.0.0.1:4173/?key=…`).
+The key changes on every start and stops other programs on the machine from using
+the app's API.
 
 The desktop app is the Rust/Tauri binary (`cargo run --manifest-path
 src-tauri/Cargo.toml`). The backend (HTTP API, extraction, job pipeline,
@@ -229,7 +233,7 @@ pass and PDF layout reconstruction handle the bulk of it.
 
 Book text never leaves your computer. The app contacts the internet only to
 check GitHub for a new release (`api.github.com`, on start and every six
-hours; there is no opt-out toggle yet), to download the installer when you
+hours; turn it off under Settings → **Check for updates**), to download the installer when you
 choose **Update now**, and to download speech models and voices from Hugging
 Face and the Piper voice host when you first need them. The Hugging Face
 client's usage telemetry is disabled.

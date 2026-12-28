@@ -42,7 +42,7 @@ echo "Installing the speech packages (about 1 GB)…"
 "$VENV/bin/python" -m pip install \
   --retries 5 --timeout 60 --progress-bar off \
   --disable-pip-version-check --no-warn-script-location \
-  -r "$APP/requirements-tts-mac.txt"
+  --require-hashes --no-deps -r "$APP/requirements-tts-mac.txt"
 
 echo "Checking the speech engine…"
 "$VENV/bin/python" - <<'PY'

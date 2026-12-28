@@ -580,6 +580,7 @@
     setSettingsTab(state.settingsTab || 'engine');
     els.setChunk.value = String(state.settings?.chunkChars || 2000);
     els.setAlign.checked = state.settings?.align !== false;
+    if (els.setUpdates) els.setUpdates.checked = state.settings?.checkUpdates !== false;
     els.setRetention.value = String(state.settings?.retentionDays || 0);
     if (els.setBudget) els.setBudget.value = String(state.settings?.storageBudgetGb || 20);
     els.setTheme.value = document.documentElement.dataset.theme || 'dark';
@@ -2699,6 +2700,7 @@
       settingsSaveState: $('#settings-save-state'),
       setChunk: $('#set-chunk'),
       setAlign: $('#set-align'),
+      setUpdates: $('#set-updates'),
       setRetention: $('#set-retention'),
       setBudget: $('#set-budget'),
       setTheme: $('#set-theme'),
@@ -2878,6 +2880,7 @@
     }
     els.setChunk?.addEventListener('change', () => queueSettingsSave({ chunkChars: Number(els.setChunk.value) }));
     els.setAlign?.addEventListener('change', () => queueSettingsSave({ align: els.setAlign.checked }));
+    els.setUpdates?.addEventListener('change', () => queueSettingsSave({ checkUpdates: els.setUpdates.checked }));
     els.setRetention?.addEventListener('change', () => queueSettingsSave({ retentionDays: Number(els.setRetention.value) }));
     els.setBudget?.addEventListener('change', () => queueSettingsSave({ storageBudgetGb: Number(els.setBudget.value) }));
     els.setTheme?.addEventListener('change', () => {

@@ -35,7 +35,7 @@ pub struct SynthesizeResult {
 }
 
 fn service_url() -> String {
-    config::get().tts_url.trim_end_matches('/').to_string()
+    config::engine_url().trim_end_matches('/').to_string()
 }
 
 fn is_loopback() -> bool {

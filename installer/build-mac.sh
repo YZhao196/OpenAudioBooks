@@ -36,11 +36,11 @@ mkdir -p "$ROOT/dist" "$VENDOR"
 echo "Building the Rust app (release)…"
 CARGO_TARGET="$ROOT/src-tauri/target/release"
 if [ "$(uname -m)" = "arm64" ]; then
-  cargo build --release --manifest-path "$ROOT/src-tauri/Cargo.toml"
+  cargo build --release --locked --manifest-path "$ROOT/src-tauri/Cargo.toml"
 else
   echo "  cross-compiling for aarch64-apple-darwin…"
   rustup target add aarch64-apple-darwin
-  cargo build --release --target aarch64-apple-darwin --manifest-path "$ROOT/src-tauri/Cargo.toml"
+  cargo build --release --locked --target aarch64-apple-darwin --manifest-path "$ROOT/src-tauri/Cargo.toml"
   CARGO_TARGET="$ROOT/src-tauri/target/aarch64-apple-darwin/release"
 fi
 BINARY="$CARGO_TARGET/OpenAudioBooks"

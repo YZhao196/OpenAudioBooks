@@ -43,7 +43,7 @@ Name: "models"; Description: "Download the speech models now (optional, about 70
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "node_modules,.venv,data,.git,.github,.claude,__pycache__,dist,installer,tests,*.log,.env,electron,src,src-tauri,server.js,start.cmd,start.command,install-mac.command,package.json,package-lock.json,public\vendor"
+Source: "..\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "Vulnerability-*.md,node_modules,.venv,data,.git,.github,.claude,__pycache__,dist,installer,tests,*.log,.env,electron,src,src-tauri,server.js,start.cmd,start.command,install-mac.command,package.json,package-lock.json,public\vendor"
 Source: "..\src-tauri\target\release\OpenAudioBooks.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\pdfjs-dist\build\pdf.mjs"; DestDir: "{app}\public\vendor"; Flags: ignoreversion
 Source: "..\node_modules\pdfjs-dist\build\pdf.worker.mjs"; DestDir: "{app}\public\vendor"; Flags: ignoreversion

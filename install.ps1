@@ -160,7 +160,7 @@ Write-Host '  Fast voices are downloaded from the app when you first pick one.'
 if ($PreDownloadModels) {
   Write-Step 'Downloading the Kokoro model (about 330 MB)'
   Invoke-WithRetry 'Kokoro model' {
-    & $venvPython -c "from huggingface_hub import snapshot_download; snapshot_download('hexgrad/Kokoro-82M')"
+    & $venvPython -c "from huggingface_hub import snapshot_download; snapshot_download('hexgrad/Kokoro-82M', revision='f3ff3571791e39611d31c381e3a41a3af07b4987')"
   } 2
   Write-Step 'Downloading the word aligner (about 360 MB)'
   Invoke-WithRetry 'aligner model' {

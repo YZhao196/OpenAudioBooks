@@ -30,7 +30,7 @@ try {
   if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw 'cargo was not found on PATH. Install the Rust toolchain from https://rustup.rs.'
   }
-  & cargo build --release --manifest-path (Join-Path $root 'src-tauri\Cargo.toml')
+  & cargo build --release --locked --manifest-path (Join-Path $root 'src-tauri\Cargo.toml')
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE." }
   $exe = Join-Path $root 'src-tauri\target\release\OpenAudioBooks.exe'
   if (-not (Test-Path $exe)) { throw "OpenAudioBooks.exe was not found at $exe." }
@@ -64,15 +64,22 @@ try {
 
   if (-not (Test-Path (Join-Path $vendor 'ffmpeg.exe'))) {
     Write-Host 'Fetching ffmpeg…'
+    $ffmpegUrl = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
+    $ffmpegSha = 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
+    $zip = Join-Path $vendor 'ffmpeg.zip'
+    Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zip
+    $actualSha = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToUpperInvariant()
+    if ($actualSha -ne $ffmpegSha) {
+      Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+      throw "ffmpeg archive checksum mismatch. Expected $ffmpegSha but got $actualSha."
+    }
     $prefix = Join-Path $vendor 'ffmpeg-pkg'
-    # Pinned so the vendored binary cannot drift between builds.
-    & npm install --prefix $prefix '@ffmpeg-installer/ffmpeg@1.1.0' --no-audit --no-fund --silent
-    $ffmpeg = Get-ChildItem -Path $prefix -Recurse -Filter ffmpeg.exe |
-      Where-Object { $_.DirectoryName -like '*win32-x64*' } |
-      Select-Object -First 1
-    if (-not $ffmpeg) { throw 'ffmpeg.exe was not found in @ffmpeg-installer/ffmpeg.' }
+    Expand-Archive -LiteralPath $zip -DestinationPath $prefix -Force
+    $ffmpeg = Get-ChildItem -Path $prefix -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+    if (-not $ffmpeg) { throw 'ffmpeg.exe was not found in the ffmpeg archive.' }
     Copy-Item $ffmpeg.FullName (Join-Path $vendor 'ffmpeg.exe') -Force
     Remove-Item $prefix -Recurse -Force
+    Remove-Item -LiteralPath $zip -Force
   }
 
   # The NuGet package is a plain zip of a private CPython with pip and venv.

@@ -8,15 +8,20 @@ audiobook and the word-seek timeline.
 
 import argparse
 import errno
+import functools
+import hashlib
 import hmac
 import importlib.util
 import json
 import logging
 import os
 import re
+import socket
+import sys
 import threading
 import time
 import traceback
+import urllib.request
 import uuid
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +48,38 @@ for _logger in (
     logging.getLogger(_logger).setLevel(logging.ERROR)
 
 MODEL_ID = "hexgrad/Kokoro-82M"
+# Model files are pinned so a changed or compromised upstream cannot reach users.
+KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+PIPER_REVISION = "97f2183611472245675bc257b5849a85ad0e853e"
+PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/%s/en/%s/%s/%s/%s"
+# model -> (sha256 of .onnx, sha256 of .onnx.json)
+PIPER_SHA256 = {
+    "en_GB-alan-medium": (
+        "149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1",
+        "7031e69a78c5341023de991664157704abc5c2e1e8068cdf0e91c7338fcfe685",
+    ),
+    "en_GB-alba-medium": (
+        "1f9da809b6da1ef4190bb5dd6cce4f4af803274539e9cf9e0693085150bac3d7",
+        "ed4b1f015a8aae5eb26d4bdeed7b712c660f5698a0dd954aa6df9c8be60b900b",
+    ),
+    "en_GB-cori-high": (
+        "470b4dd634c98f8a4850d7626ffc3dfc90774628eeef6605a6dd8f88f30a5903",
+        "9e7fb5b5671612c22f3c81cbe46c1ae87b031a4632bcb509e499dad6f1e2adec",
+    ),
+    "en_GB-northern_english_male-medium": (
+        "41199d55776c142c151e018cf77bea80ca5f01b7b834f81cd781df5b751bf2fb",
+        "0159d481609238e47e31114496d004b86d7b49d1f95a81adfb6e5ff758d99013",
+    ),
+    "en_US-lessac-medium": (
+        "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+        "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
+    ),
+    "en_US-ryan-high": (
+        "b3990d7606e183ec8dbfba70a4607074f162de1a0c412e0180d1ff60bb154eca",
+        "c6d3b98f08315cb4bebf0d49d50fc4ff491b503c64b940cd3d5ca28543b48011",
+    ),
+}
+ALIGNER_SHA256 = "488fd4f16de84438ffc945334278c1b9fb9b7159a806c1080b16111a958c945d"
 SAMPLE_RATE = 24000
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("OPEN_AUDIOBOOKS_DATA") or (ROOT / "data")).resolve()
@@ -68,6 +105,7 @@ ALLOW_NO_TOKEN = (os.environ.get("TTS_ALLOW_NO_TOKEN") or "").strip() == "1"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_TEXT_CHARS = 20000  # the app sends chunks of at most 8000
 MAX_CONNECTIONS = 32
+REQUEST_DEADLINE = 30.0
 RATE_LIMIT = 120
 RATE_WINDOW = 60.0
 
@@ -338,8 +376,34 @@ def _remove_broken_cache_link(exc):
         return False
 
 
+def download_voice(model):
+    """Fetch one Piper voice at the pinned revision and keep it only if the hashes match."""
+    locale, name, quality = model.split("-")
+    folder = DATA_DIR / "piper"
+    folder.mkdir(parents=True, exist_ok=True)
+    # The .onnx goes last: its presence is what marks the voice as downloaded.
+    for suffix, expected in zip((".onnx.json", ".onnx"), reversed(PIPER_SHA256[model])):
+        url = PIPER_URL % (PIPER_REVISION, locale, name, quality, model + suffix)
+        part = folder / (model + suffix + ".part")
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=60) as response, open(part, "wb") as out:
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != expected:
+            part.unlink()
+            raise RuntimeError(f"Checksum mismatch for {model}{suffix}; the file was discarded.")
+        os.replace(part, folder / (model + suffix))
+
+
 def _new_pipeline(lang_code, device):
+    import huggingface_hub
+    import kokoro.model
+    import kokoro.pipeline
     from kokoro import KPipeline
+
+    pinned = functools.partial(huggingface_hub.hf_hub_download, revision=KOKORO_REVISION)
+    kokoro.model.hf_hub_download = kokoro.pipeline.hf_hub_download = pinned
 
     try:
         return KPipeline(lang_code=lang_code, repo_id=MODEL_ID, device=device)
@@ -434,6 +498,14 @@ def get_aligner():
             from torchaudio.pipelines import WAV2VEC2_ASR_BASE_960H
 
             print("[kokoro] loading word aligner…", flush=True)
+            # torchaudio does not check its download, and loading it unpickles the file.
+            checkpoint = Path(torch.hub.get_dir()) / "checkpoints" / WAV2VEC2_ASR_BASE_960H._path
+            if not checkpoint.exists():
+                checkpoint.parent.mkdir(parents=True, exist_ok=True)
+                url = "https://download.pytorch.org/torchaudio/models/" + WAV2VEC2_ASR_BASE_960H._path
+                torch.hub.download_url_to_file(url, str(checkpoint), hash_prefix=ALIGNER_SHA256)
+            if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != ALIGNER_SHA256:
+                raise RuntimeError("The word aligner file failed its checksum. Delete it and try again.")
             model = WAV2VEC2_ASR_BASE_960H.get_model()
             model.eval()
             labels = WAV2VEC2_ASR_BASE_960H.get_labels()
@@ -538,7 +610,7 @@ def load_piper_voice(model_name, device):
     if not path.exists():
         raise RuntimeError(
             f"Piper voice '{model_name}' is not downloaded. "
-            f"Run: python -m piper.download_voices {model_name} --data-dir data/piper"
+            f"Run: python tts_service.py --download-voice {model_name}"
         )
     from piper import PiperVoice
 
@@ -720,6 +792,11 @@ class CappedServer(ThreadingHTTPServer):
             self._slots.release()
             raise
 
+    def handle_error(self, request, client_address):
+        # A client that drops, or is cut off at the deadline, is not worth a traceback.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
@@ -730,6 +807,23 @@ class CappedServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server_version = "KokoroService/1.0"
     timeout = 120  # seconds; bounds slow/stalled local clients
+
+    def setup(self):
+        super().setup()
+        # Total deadline for receiving a request; the per-read timeout alone allows a slow drip.
+        self._deadline = threading.Timer(REQUEST_DEADLINE, self._stop_reading)
+        self._deadline.daemon = True
+        self._deadline.start()
+
+    def _stop_reading(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RD)
+        except OSError:
+            pass
+
+    def finish(self):
+        self._deadline.cancel()
+        super().finish()
 
     def log_message(self, fmt, *args):
         # Keep the Node log useful without printing every health poll.
@@ -834,11 +928,12 @@ class Handler(BaseHTTPRequestHandler):
         if not _rate_allowed():
             self.send_json(429, {"error": "Too many requests."})
             return
+        body = self.rfile.read(length)  # before the slot, so a slow sender cannot hold it
         if not _synth_slots.acquire(blocking=False):
             self.send_json(429, {"error": "The speech engine is busy. Try again shortly."})
             return
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = json.loads(body.decode("utf-8"))
             if _state["error"]:
                 raise RuntimeError(_state["error"])
             sweep_temp_files()
@@ -860,15 +955,39 @@ class Handler(BaseHTTPRequestHandler):
             _synth_slots.release()
 
 
+def exit_when_parent_closes_stdin():
+    # Move the pipe off fd 0: on Windows a blocked read on the standard handle stalls DLL loading.
+    pipe = os.dup(0)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.close(devnull)
+
+    def wait():
+        while os.read(pipe, 1024):
+            pass
+        os._exit(0)
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-preload", action="store_true")
+    parser.add_argument("--download-voice", nargs="+", choices=sorted(PIPER_SHA256), metavar="MODEL")
     args = parser.parse_args()
+
+    if args.download_voice:
+        for model in args.download_voice:
+            download_voice(model)
+            print(f"[piper] downloaded {model}", flush=True)
+        return
 
     global _kokoro_device
     _token_configured_or_exit()
+    if os.environ.get("TTS_EXIT_ON_STDIN_EOF") == "1":
+        exit_when_parent_closes_stdin()
     _kokoro_device = detect_kokoro_device()
     print(f"[kokoro] device: {_kokoro_device}", flush=True)
     sweep_temp_files()

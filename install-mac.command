@@ -84,7 +84,7 @@ if [ "$(uname -m)" != "arm64" ] || [ "$("$PYTHON" -c 'import sys; print("%d.%d" 
   echo "If installation fails, use python@3.11 on an Apple Silicon Mac."
 fi
 
-.venv/bin/python -m pip install --retries 5 --timeout 60 -r "$REQUIREMENTS" \
+.venv/bin/python -m pip install --retries 5 --timeout 60 --require-hashes --no-deps -r "$REQUIREMENTS" \
   || { echo "Installing the speech packages failed."; exit 1; }
 
 echo

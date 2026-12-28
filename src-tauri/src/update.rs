@@ -11,6 +11,23 @@ use std::time::Duration;
 
 pub const UPDATE_REPO_DEFAULT: &str = "YZhao196/OpenAudioBooks";
 
+/// Raw Ed25519 public key (64 hex characters) of the release signing key. While empty,
+/// installers are only checked against the hash GitHub publishes. Once set, a release
+/// installs only if SHA256SUMS.txt carries a valid SHA256SUMS.txt.sig.
+const UPDATE_PUBLIC_KEY: &str = "";
+
+fn signature_ok(public_key_hex: &str, message: &[u8], signature: &[u8]) -> bool {
+    let key: Option<Vec<u8>> = (0..public_key_hex.len())
+        .step_by(2)
+        .map(|i| public_key_hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()))
+        .collect();
+    key.is_some_and(|k| {
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, k)
+            .verify(message, signature)
+            .is_ok()
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAsset {
@@ -120,25 +137,35 @@ fn pick_asset(assets: &[Value], latest: &str) -> Option<UpdateAsset> {
     })
 }
 
-async fn checksum_from_sums(client: &reqwest::Client, assets: &[Value], filename: &str) -> Option<String> {
-    let sums_url = assets.iter().find_map(|a| {
+async fn release_file(client: &reqwest::Client, assets: &[Value], filename: &str) -> Option<Vec<u8>> {
+    let url = assets.iter().find_map(|a| {
         let name = a.get("name")?.as_str()?;
-        if name.eq_ignore_ascii_case("SHA256SUMS.txt") || name.eq_ignore_ascii_case("sha256sums.txt") {
+        if name.eq_ignore_ascii_case(filename) {
             a.get("browser_download_url")?.as_str().map(str::to_string)
         } else {
             None
         }
     })?;
-    let text = client
-        .get(&sums_url)
+    let res = client
+        .get(&url)
         .timeout(Duration::from_secs(5))
         .header("user-agent", "OpenAudioBooks")
         .send()
         .await
-        .ok()?
-        .text()
-        .await
         .ok()?;
+    Some(res.error_for_status().ok()?.bytes().await.ok()?.to_vec())
+}
+
+async fn checksum_from_sums(client: &reqwest::Client, assets: &[Value], filename: &str) -> Option<String> {
+    let text = release_file(client, assets, "SHA256SUMS.txt").await?;
+    if !UPDATE_PUBLIC_KEY.is_empty() {
+        let signature = release_file(client, assets, "SHA256SUMS.txt.sig").await?;
+        if !signature_ok(UPDATE_PUBLIC_KEY, &text, &signature) {
+            eprintln!("The release checksum file has a bad signature; not offering the installer.");
+            return None;
+        }
+    }
+    let text = String::from_utf8(text).ok()?;
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let hash = parts.next().unwrap_or("");
@@ -171,7 +198,8 @@ async fn fetch_latest(client: &reqwest::Client, repo: &str) -> Option<Value> {
                 let latest = tag.trim_start_matches(['v', 'V']);
                 let mut chosen = pick_asset(&assets, latest);
                 if let Some(asset) = chosen.as_mut() {
-                    if asset.sha256.is_none() {
+                    // With a key set, only the signed list is trusted, never GitHub's own digest.
+                    if asset.sha256.is_none() || !UPDATE_PUBLIC_KEY.is_empty() {
                         asset.sha256 = checksum_from_sums(client, &assets, &asset.name).await;
                     }
                 }
@@ -477,6 +505,18 @@ fn install_macos(dmg: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_signature_is_checked() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let key: String = pair.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let sig = pair.sign(b"abc  setup.exe");
+        assert!(signature_ok(&key, b"abc  setup.exe", sig.as_ref()));
+        assert!(!signature_ok(&key, b"abd  setup.exe", sig.as_ref()));
+        assert!(!signature_ok("zz", b"abc  setup.exe", sig.as_ref()));
+    }
 
     #[test]
     fn version_comparison() {

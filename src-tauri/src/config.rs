@@ -18,6 +18,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Settings {
     pub tts_url: String,
     pub chunk_chars: usize,
+    pub check_updates: bool,
     pub align: bool,
     pub retention_days: i64,
     pub storage_budget_gb: i64,
@@ -28,6 +29,7 @@ impl Default for Settings {
         Settings {
             tts_url: "http://127.0.0.1:8765".into(),
             chunk_chars: 2000,
+            check_updates: true,
             align: true,
             retention_days: 0,
             storage_budget_gb: 20,
@@ -84,10 +86,38 @@ pub fn tts_token() -> &'static str {
                 return trimmed;
             }
         }
-        let mut bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        random_hex()
     })
+}
+
+/// Per-launch key the web page needs for the API, so other local programs cannot use it.
+pub fn api_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(random_hex)
+}
+
+fn random_hex() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The speech engine address. A managed engine on the default address gets a random free
+/// port each launch, so nothing can squat a well-known one.
+pub fn engine_url() -> String {
+    let configured = get().tts_url.clone();
+    if configured != Settings::default().tts_url || env::var("KOKORO_AUTOSTART").unwrap_or_default() == "0" {
+        return configured;
+    }
+    static MANAGED: OnceLock<String> = OnceLock::new();
+    MANAGED
+        .get_or_init(|| {
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .and_then(|l| l.local_addr())
+                .map(|a| format!("http://127.0.0.1:{}", a.port()))
+                .unwrap_or(configured)
+        })
+        .clone()
 }
 
 pub fn write_token_file() {
@@ -179,6 +209,9 @@ pub fn get() -> Settings {
     if let Some(Value::Bool(a)) = saved.get("align") {
         cfg.align = *a;
     }
+    if let Some(Value::Bool(v)) = saved.get("checkUpdates") {
+        cfg.check_updates = *v;
+    }
     if let Some(v) = saved.get("retentionDays") {
         cfg.retention_days = clamp_int(Some(v), 0, 365, cfg.retention_days);
     }
@@ -229,6 +262,9 @@ pub fn update(body: &Value) {
             };
         }
     }
+    if let Some(Value::Bool(v)) = body.get("checkUpdates") {
+        next.check_updates = *v;
+    }
     if let Some(v) = body.get("retentionDays") {
         if !v.is_null() && v.as_str() != Some("") {
             next.retention_days = clamp_int(Some(v), 0, 365, current.retention_days);
@@ -244,6 +280,7 @@ pub fn update(body: &Value) {
     let payload = serde_json::json!({
         "chunkChars": next.chunk_chars,
         "align": next.align,
+        "checkUpdates": next.check_updates,
         "retentionDays": next.retention_days,
         "storageBudgetGb": next.storage_budget_gb,
     });
@@ -282,6 +319,7 @@ pub fn public_settings() -> Value {
         "sampleRate": 24000,
         "chunkChars": cfg.chunk_chars,
         "align": cfg.align,
+        "checkUpdates": cfg.check_updates,
         "retentionDays": cfg.retention_days,
         "storageBudgetGb": cfg.storage_budget_gb,
         "storageBudgetBytes": cfg.storage_budget_gb as u64 * GIB,

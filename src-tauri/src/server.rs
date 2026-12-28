@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 const PREVIEW_TEXT: &str = "Hello. This is how this voice will read your book.";
 const MAX_ACTIVE_UPLOADS: usize = 2;
 const MAX_OPEN_BOOKS: usize = 50;
+const MAX_OPEN_BOOK_CHARS: usize = 100_000_000; // text kept in memory, all open books
 const MAX_UPLOAD_BUFFER_BYTES: usize = 200 * 1024 * 1024;
 const MAX_ACTIVE_JOBS: usize = 2;
 const MAX_PREVIEW_FILES: usize = 200;
@@ -116,6 +117,40 @@ fn same_site_request(headers: &HeaderMap, host_header: &str) -> bool {
     false
 }
 
+/// Cookie name carries the port: browsers do not separate 127.0.0.1 cookies by port.
+fn key_cookie(host_header: &str) -> String {
+    let port = host_header.rsplit_once(':').map(|(_, p)| p).unwrap_or("80");
+    format!("oab_key_{port}")
+}
+
+fn has_api_key(headers: &HeaderMap, host_header: &str, key: &str) -> bool {
+    let wanted = format!("{}={key}", key_cookie(host_header));
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .any(|c| c.trim() == wanted)
+}
+
+/// `GET /page?key=<launch key>` stores the key as a cookie and drops it from the address bar.
+fn key_login(req: &Request, host_header: &str) -> Option<Response> {
+    let key = config::api_key();
+    if req.method() != Method::GET || req.uri().query() != Some(&format!("key={key}")) {
+        return None;
+    }
+    let path = req.uri().path();
+    let target = if path.starts_with("//") { "/" } else { path };
+    let cookie = format!("{}={key}; Path=/; HttpOnly; SameSite=Strict", key_cookie(host_header));
+    Some(
+        (
+            StatusCode::SEE_OTHER,
+            [(header::LOCATION, target.to_string()), (header::SET_COOKIE, cookie)],
+        )
+            .into_response(),
+    )
+}
+
 async fn guard(State(_ctx): State<Arc<AppContext>>, req: Request, next: Next) -> Response {
     let is_setup_page = req.uri().path() == "/setup.html" || req.uri().path() == "/setup";
     let host = req
@@ -153,6 +188,12 @@ async fn guard(State(_ctx): State<Arc<AppContext>>, req: Request, next: Next) ->
         {
             return err(403, "This endpoint requires a same-origin request.");
         }
+    }
+    if let Some(login) = key_login(&req, &host) {
+        return login;
+    }
+    if req.uri().path().starts_with("/api/") && !has_api_key(req.headers(), &host, config::api_key()) {
+        return err(401, "Open the app using the address it printed when it started.");
     }
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
@@ -415,6 +456,9 @@ async fn api_update(
     headers: HeaderMap,
 ) -> Response {
     let force = query.get("force").map(String::as_str) == Some("1") && same_site_from_headers(&headers);
+    if !force && !config::get().check_updates {
+        return json_response(StatusCode::OK, json!({ "available": false, "disabled": true }));
+    }
     json_response(StatusCode::OK, update::update_info(&ctx, force).await)
 }
 
@@ -537,6 +581,16 @@ async fn api_storage_previews(State(_ctx): State<Arc<AppContext>>) -> Response {
     json_response(StatusCode::OK, json!({ "ok": true, "removed": removed }))
 }
 
+/// A `<uuid>.pdf` upload copy that no open book uses. A copy written moments ago may belong to an
+/// upload that isn't registered yet, so it is kept (as is anything whose age is unknown).
+fn is_stale_upload_copy(path: &std::path::Path, age: Option<std::time::Duration>, open: &HashSet<String>) -> bool {
+    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    path.extension().and_then(|e| e.to_str()) == Some("pdf")
+        && uuid::Uuid::parse_str(id).is_ok()
+        && age.is_some_and(|a| a >= std::time::Duration::from_secs(120))
+        && !open.contains(id)
+}
+
 async fn api_storage_temp(State(ctx): State<Arc<AppContext>>) -> Response {
     if ctx.jobs.active_count() > 0 {
         return err(409, "Wait for the active job to finish before clearing temporary audio.");
@@ -561,16 +615,8 @@ async fn api_storage_temp(State(ctx): State<Arc<AppContext>>) -> Response {
         let open: HashSet<String> = ctx.books.lock().unwrap().keys().cloned().collect();
         for entry in entries.flatten() {
             let path = entry.path();
-            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let ours = path.extension().and_then(|e| e.to_str()) == Some("pdf") && uuid::Uuid::parse_str(id).is_ok();
-            // A copy written moments ago may belong to an upload that isn't registered yet.
-            let fresh = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .map_or(true, |age| age < std::time::Duration::from_secs(120));
-            if ours && !fresh && path.is_file() && !open.contains(id) && std::fs::remove_file(&path).is_ok() {
+            let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if path.is_file() && is_stale_upload_copy(&path, age, &open) && std::fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
         }
@@ -658,14 +704,12 @@ async fn api_voices_download(
             .and_then(Value::as_str)
             .unwrap_or(&model)
             .to_string();
-        let data_dir = crate::paths::data_dir().join("piper");
         let mut command = tokio::process::Command::new(crate::paths::python_command());
         command
-            .arg("-m")
-            .arg("piper.download_voices")
+            .arg(root_dir().join("tts_service.py"))
+            .arg("--download-voice")
             .arg(&model)
-            .arg("--data-dir")
-            .arg(&data_dir)
+            .env("OPEN_AUDIOBOOKS_DATA", crate::paths::data_dir())
             .current_dir(root_dir())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -934,10 +978,17 @@ async fn api_upload_book(
         "warnings": book.warnings,
         "chapters": chapters,
     });
-    ctx.books.lock().unwrap().insert(
-        id.clone(),
-        BookEntry { book, created_at: now_ms(), file },
-    );
+    {
+        let mut books = ctx.books.lock().unwrap();
+        let open: usize = books.values().map(|b| b.book.total_chars).sum();
+        if open + book.total_chars > MAX_OPEN_BOOK_CHARS {
+            if let Some(path) = &file {
+                let _ = std::fs::remove_file(path);
+            }
+            return err(429, "Too many large books are open. Wait for older uploads to expire (about 2 hours).");
+        }
+        books.insert(id.clone(), BookEntry { book, created_at: now_ms(), file });
+    }
     json_response(StatusCode::OK, response)
 }
 
@@ -1021,6 +1072,9 @@ async fn api_create_job(
     if !ctx.ffmpeg_available().await {
         return err(503, "ffmpeg is required to encode chapters to MP3. Install ffmpeg and restart the app.");
     }
+    // Held until the job is registered (no await below), so two requests can't both pass the caps.
+    static ADMISSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _admission = ADMISSION.lock().unwrap_or_else(|e| e.into_inner());
     if ctx.jobs.active_count() >= MAX_ACTIVE_JOBS {
         return err(429, "Two generations are already running. Wait for one to finish.");
     }
@@ -1403,8 +1457,8 @@ pub async fn run_server(ctx: Arc<AppContext>, host: String, port: u16) -> Result
         .await
         .map_err(|e| format!("Port {port} is already in use. Set PORT to another number. ({e})"))?;
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
-    println!("Audiobook Reader — http://{host}:{actual_port}");
-    println!("Kokoro engine: {}", config::get().tts_url);
+    println!("Audiobook Reader — open http://{host}:{actual_port}/?key={}", config::api_key());
+    println!("Kokoro engine: {}", config::engine_url());
     if !ctx.ffmpeg_available().await {
         eprintln!("ffmpeg was not found — install it to encode chapters to MP3.");
     }
@@ -1429,6 +1483,19 @@ mod guard_tests {
     use super::*;
 
     #[test]
+    fn api_needs_the_cookie_for_this_port() {
+        let with = |cookie: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+            has_api_key(&h, "127.0.0.1:4173", "abc")
+        };
+        assert!(with("a=1; oab_key_4173=abc"));
+        assert!(!with("oab_key_4173=abcd"));
+        assert!(!with("oab_key_4174=abc"));
+        assert!(!has_api_key(&HeaderMap::new(), "127.0.0.1:4173", "abc"));
+    }
+
+    #[test]
     fn static_paths_cannot_escape_public_dir() {
         for bad in ["C:/Windows/win.ini", "c:\\x", "a/../b", "../x", "/etc/passwd", "a\\b", "x:stream", "./a"] {
             assert!(!is_plain_relative_path(bad), "{bad:?} should be rejected");
@@ -1450,6 +1517,20 @@ mod guard_tests {
         ctx.upload_active.fetch_add(1, Ordering::SeqCst);
         drop(UploadSlot { ctx: ctx.clone(), declared: usize::MAX });
         assert_eq!(ctx.upload_bytes.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn clear_temp_only_removes_stale_unused_upload_copies() {
+        let id = "7ea22eb8-d5a8-4433-978c-6f91cc2cadee";
+        let pdf = std::path::PathBuf::from(format!("{id}.pdf"));
+        let old = Some(std::time::Duration::from_secs(3600));
+        let none = HashSet::new();
+        assert!(is_stale_upload_copy(&pdf, old, &none));
+        assert!(!is_stale_upload_copy(&pdf, Some(std::time::Duration::from_secs(5)), &none), "fresh");
+        assert!(!is_stale_upload_copy(&pdf, None, &none), "unknown age");
+        assert!(!is_stale_upload_copy(&pdf, old, &HashSet::from([id.to_string()])), "open book");
+        assert!(!is_stale_upload_copy("My Novel.pdf".as_ref(), old, &none), "user's own file");
+        assert!(!is_stale_upload_copy(format!("{id}.epub").as_ref(), old, &none), "not a pdf");
     }
 
     #[test]

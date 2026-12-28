@@ -29,6 +29,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 encoding_rs = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rand = "0.8"
+ring = "0.17"
 open = "5"
 pdfium-render = "0.9"
 walkdir = "2"

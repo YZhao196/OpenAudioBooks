@@ -12,7 +12,7 @@ requirements for the combined distribution.
 |---|---|---|
 | Tauri / wry (desktop shell, Rust) | MIT / Apache-2.0 | https://github.com/tauri-apps/tauri |
 | PDFium (PDF text extraction) | BSD-3-Clause | https://pdfium.googlesource.com/pdfium/ · builds: https://github.com/bblanchon/pdfium-binaries |
-| ffmpeg (GPL build, N-92722) | GPL-3.0-or-later | https://ffmpeg.org/download.html · build: https://github.com/ffmpeg/ffmpeg |
+| ffmpeg 9.1 (GPL build by gyan.dev) | GPL-3.0-or-later | https://ffmpeg.org/download.html · build: https://github.com/GyanD/codexffmpeg |
 | CPython 3.11.9 (NuGet package) | PSF-2.0 | https://www.python.org/downloads/ |
 | pdfjs-dist (browser PDF page previews) | Apache-2.0 | https://github.com/mozilla/pdf.js |
 | word-list (embedded English dictionary, Rust) | MIT (data: various) | https://github.com/sindresorhus/word-list |
@@ -23,6 +23,9 @@ requirements for the combined distribution.
 
 Other Rust dependencies are MIT, Apache-2.0 or similar permissive licences;
 `cargo metadata` in `src-tauri` lists them all.
+
+Full licence texts that must travel with the software: `licenses/OFL-1.1-Inter.txt`
+and `licenses/MPL-2.0.txt`.
 
 ## Bundled in the macOS DMG
 
